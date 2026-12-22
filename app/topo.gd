@@ -7,6 +7,7 @@ var curvas: Array = [] # [{"z": float, "pts": PackedVector2Array, "bb": Rect2}]
 var ruas: Array = [] # [PackedVector2Array]
 var pontos: Array = [] # [Vector3] (e, n, z)
 var textos: Array = [] # [{"p": Vector2, "s": String}]
+var mde = null
 
 const CELULA := 20.0
 var _grid := {}
@@ -18,6 +19,7 @@ func limpar() -> void:
 	ruas = []
 	pontos = []
 	textos = []
+	mde = null
 	_grid = {}
 	_pgrid = {}
 
@@ -31,7 +33,7 @@ func tem_pontos() -> bool:
 
 
 func vazio() -> bool:
-	return curvas.is_empty() and ruas.is_empty() and pontos.is_empty()
+	return curvas.is_empty() and ruas.is_empty() and pontos.is_empty() and mde == null
 
 
 static func _flat_to_pts(flat: Array) -> PackedVector2Array:
@@ -150,6 +152,13 @@ func extents() -> Rect2:
 			first = false
 		else:
 			r = r.expand(v)
+	if mde != null and mde.geotransform.size() >= 4:
+		var gt: Array = mde.geotransform
+		var p0 := Vector2(float(gt[0]), float(gt[2]) - float(gt[3]) * mde.altura)
+		var p1 := Vector2(float(gt[0]) + float(gt[1]) * mde.largura, float(gt[2]))
+		var mr := Rect2(p0, p1 - p0).abs()
+		r = mr if first else r.merge(mr)
+		first = false
 	return r
 
 

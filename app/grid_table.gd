@@ -4,6 +4,7 @@ extends Tree
 ## selecionadas da coluna, copiar/colar (Ctrl+C / Ctrl+V) e localizar.
 
 signal cells_changed(changes: Array) # [[meta, chave, valor], ...]
+signal row_activated(metadata: Variant)
 
 const RO_BG := Color(1.0, 0.98, 0.83)
 const RW_BG := Color(1.0, 1.0, 1.0)
@@ -23,8 +24,10 @@ var _fixas: Control
 
 
 func setup(c: Array) -> void:
-	cols = c
-	columns = c.size()
+
+
+	cols = c.duplicate(true)
+	columns = cols.size()
 	column_titles_visible = true
 	hide_root = true
 	select_mode = Tree.SELECT_MULTI
@@ -40,6 +43,14 @@ func setup(c: Array) -> void:
 		_popup = PopupMenu.new()
 		add_child(_popup)
 		_popup.id_pressed.connect(_on_popup)
+
+
+func definir_titulo_coluna(chave: String, titulo: String) -> void:
+	for i in cols.size():
+		if str(cols[i].get("k", "")) == chave:
+			cols[i]["t"] = titulo
+			set_column_title(i, titulo)
+			return
 
 
 func set_congeladas(n: int) -> void:
@@ -230,8 +241,14 @@ func set_rows(rows: Array) -> void:
 	var h0: float = sb[1].value if sb[1] != null else 0.0
 	clear()
 	var root := create_item()
+	if root == null:
+		push_error("GridTable: não foi possível criar a raiz da planilha.")
+		return
 	for r in rows:
 		var it := create_item(root)
+		if it == null:
+			push_error("GridTable: não foi possível criar uma linha da planilha.")
+			break
 		_fill(it, r)
 	if sb[0] != null:
 		_restore_scroll.call_deferred(v0, h0)
@@ -246,6 +263,8 @@ func _restore_scroll(v0: float, h0: float) -> void:
 
 
 func _fill(it: TreeItem, r: Dictionary) -> void:
+	if it == null:
+		return
 	it.set_metadata(0, r.get("_meta"))
 	var st: Dictionary = r.get("_st", {})
 	var ro: Array = r.get("_ro", [])
@@ -265,6 +284,8 @@ func _fill(it: TreeItem, r: Dictionary) -> void:
 			it.set_cell_mode(c, TreeItem.CELL_MODE_STRING)
 			if f == "s" or f == "choice":
 				it.set_text(c, str(val))
+				if f == "choice" and edit:
+					it.set_tooltip_text(c, "Duplo clique, Enter ou botão direito para escolher uma opção")
 			elif val is String:
 				it.set_text(c, str(val) + PAD if str(val) != "" else "")
 			else:
@@ -292,6 +313,8 @@ func _fill(it: TreeItem, r: Dictionary) -> void:
 		if fc.a > 0.0:
 			it.set_custom_color(c, fc)
 		it.set_meta("fc%d" % c, fc)
+		if r.has("_tooltip"):
+			it.set_tooltip_text(c, str(r["_tooltip"]))
 
 
 func _on_edited() -> void:
@@ -323,28 +346,26 @@ func _selected_in_col(c: int) -> Array:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
-		var it := get_item_at_position(event.position)
-		var c := get_column_at_position(event.position)
-		if it == null or c < 0:
-			return
-		var spec: Dictionary = cols[c]
-		if str(spec["f"]) != "choice" or not bool(it.get_meta("ed%d" % c, false)):
-			return
-		if not it.is_selected(c):
-			deselect_all()
-			it.select(c)
-		_popup_col = c
-		_popup_items = _selected_in_col(c)
-		_popup_opts = choices_fn.call(str(spec["k"])) if choices_fn.is_valid() else []
-		_popup.clear()
-		_popup.add_separator(str(spec["t"]))
-		for i in _popup_opts.size():
-			_popup.add_item(str(_popup_opts[i]), i)
-		_popup.position = Vector2i(get_tree().root.get_mouse_position())
-		_popup.reset_size()
-		_popup.popup()
-		accept_event()
+	if event is InputEventMouseButton and event.pressed:
+		var abrir_mouse: bool = event.button_index == MOUSE_BUTTON_RIGHT or (event.button_index == MOUSE_BUTTON_LEFT and event.double_click)
+		if abrir_mouse:
+			var it := get_item_at_position(event.position)
+			var c := get_column_at_position(event.position)
+			if it == null or c < 0:
+				return
+			if _abrir_opcoes(it, c):
+				accept_event()
+			elif event.button_index == MOUSE_BUTTON_LEFT and event.double_click:
+				row_activated.emit(it.get_metadata(0))
+				accept_event()
+	elif event is InputEventKey and event.pressed and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER):
+		var it := get_selected()
+		var c := get_selected_column()
+		if it != null and c >= 0 and _abrir_opcoes(it, c):
+			accept_event()
+		elif it != null:
+			row_activated.emit(it.get_metadata(0))
+			accept_event()
 	elif event is InputEventKey and event.pressed and event.is_command_or_control_pressed():
 		if event.keycode == KEY_C or event.keycode == KEY_INSERT:
 			copiar()
@@ -355,6 +376,30 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and event.shift_pressed and event.keycode == KEY_INSERT:
 		colar()
 		accept_event()
+
+
+func _abrir_opcoes(it: TreeItem, c: int) -> bool:
+	if c < 0 or c >= cols.size():
+		return false
+	var spec: Dictionary = cols[c]
+	if str(spec["f"]) != "choice" or not bool(it.get_meta("ed%d" % c, false)):
+		return false
+	if not it.is_selected(c):
+		deselect_all()
+		it.select(c)
+	_popup_col = c
+	_popup_items = _selected_in_col(c)
+	_popup_opts = choices_fn.call(str(spec["k"])) if choices_fn.is_valid() else []
+	if _popup_opts.is_empty():
+		return false
+	_popup.clear()
+	_popup.add_separator(str(spec["t"]))
+	for i in _popup_opts.size():
+		_popup.add_item(str(_popup_opts[i]), i)
+	_popup.position = Vector2i(get_tree().root.get_mouse_position())
+	_popup.reset_size()
+	_popup.popup()
+	return true
 
 
 func _on_popup(id: int) -> void:

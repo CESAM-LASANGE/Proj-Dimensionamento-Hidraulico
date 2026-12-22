@@ -20,6 +20,13 @@ extends Control
 ##   Roda / botão do meio ........... zoom / deslocar
 
 const Net = preload("res://net.gd")
+const Mapa = preload("res://mapa_tematico.gd")
+var tema := ""
+var mapa := {"cores": {}, "legenda": [], "dicas": {}}
+var painel_tema := PanelContainer.new()
+var titulo_tema := Label.new()
+var lista_tema := ItemList.new()
+
 const Geo = preload("res://geo.gd")
 
 const CORES_CAMADA := [Color(0.0, 0.55, 0.85), Color(0.15, 0.6, 0.25), Color(0.75, 0.3, 0.75), Color(0.85, 0.5, 0.0), Color(0.45, 0.45, 0.45)]
@@ -58,6 +65,7 @@ var drag_snap := {}
 var mouse_s := Vector2.ZERO
 var rastro := {}
 var destaque := Vector2(NAN, NAN)
+var trechos_destaque: Array = []
 var bg_tex: Texture2D
 var bg_path := ""
 
@@ -81,12 +89,72 @@ func _ready() -> void:
 	over.draw.connect(_draw_over)
 	add_child(over)
 	resized.connect(redesenhar)
+	add_child(painel_tema)
+	painel_tema.hide()
+	painel_tema.position = Vector2(12, 12)
+	var caixa := VBoxContainer.new()
+	painel_tema.add_child(caixa)
+	var cab := HBoxContainer.new()
+	caixa.add_child(cab)
+	titulo_tema.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cab.add_child(titulo_tema)
+	var fechar := Button.new()
+	fechar.text = "×"
+	fechar.tooltip_text = "Voltar à visualização convencional"
+	fechar.pressed.connect(func (): main._on_menu(Mapa.INICIO))
+	cab.add_child(fechar)
+	caixa.add_child(lista_tema)
+	lista_tema.focus_mode = Control.FOCUS_NONE
+	lista_tema.mouse_filter = Control.MOUSE_FILTER_STOP
+	resized.connect(_dimensionar_legenda)
+
+
+func _dimensionar_legenda() -> void:
+	lista_tema.custom_minimum_size = Vector2(264, minf(maxf(46, size.y * 0.45), 12 + lista_tema.item_count * 25))
+	painel_tema.reset_size()
+
+
+func atualizar_tema() -> void:
+	var atual: bool = main.resultados_validos and main.resultados_atuais
+	mapa = Mapa.montar(tema, main.proj.trechos, main.results, atual)
+	painel_tema.visible = tema != ""
+	lista_tema.clear()
+	titulo_tema.text = Mapa.TEMAS[tema]
+	for faixa in mapa.legenda:
+		var amostra := Image.create(16, 12, false, Image.FORMAT_RGBA8)
+		amostra.fill(faixa[1])
+		var idx := lista_tema.add_item(faixa[0], ImageTexture.create_from_image(amostra), false)
+		lista_tema.set_item_tooltip(idx, faixa[0])
+	_dimensionar_legenda()
+	redesenhar()
+
+
+func _get_tooltip(at_position: Vector2) -> String:
+	if tema == "" or mapa.cores.is_empty() or not main._layer_visible("trechos"):
+		return ""
+	var tid := hit_linha(at_position)
+	if not mapa.dicas.has(tid):
+		return ""
+	var trecho: Dictionary = Net.trecho_map(main.proj)[tid]
+	var texto := "%s • %s: %s" % [trecho.nome, Mapa.TEMAS[tema], mapa.dicas[tid]]
+	if tema == "status" and main.results.get("rows", {}).has(tid):
+		for aviso in main.results.rows[tid].get("obs", []):
+			texto += "\n" + str(aviso)
+	return texto
 
 
 func redesenhar() -> void:
+	if not tracing and drag_node < 0:
+		_limpar_interpolacao()
 	if base:
 		base.queue_redraw()
 		over.queue_redraw()
+
+
+
+func _limpar_interpolacao() -> void:
+	previa = {}
+	rastro = {}
 
 
 # ------------------------------------------------------------------ coordenadas
@@ -160,9 +228,108 @@ func ajuste_maximo() -> void:
 		var te: Rect2 = main.topo.extents()
 		r = te if first else r.merge(te)
 		first = false
+	var extras: Array[Vector2] = []
+	for bacia in main.proj.get("bacias", []):
+		for xy in bacia.get("poligono", []):
+			if xy is Array and xy.size() >= 2:
+				extras.append(Vector2(float(xy[0]), float(xy[1])))
+	var interferencias: Dictionary = main.proj.get("interferencias", {})
+	for feicao in interferencias.get("feicoes", []):
+		for linha in Geo.linhas(feicao):
+			for ponto in linha:
+				extras.append(ponto)
+	for camada in main.proj.get("outras", []):
+		for feicao in camada.get("features", []):
+			var geometria: Dictionary = feicao.get("geometry", {})
+			var tipo := str(geometria.get("type", ""))
+			var coords = geometria.get("coordinates", [])
+			if tipo == "Point":
+				if coords is Array and coords.size() >= 2:
+					extras.append(Vector2(float(coords[0]), float(coords[1])))
+			elif tipo == "MultiPoint":
+				for xy in coords:
+					if xy is Array and xy.size() >= 2:
+						extras.append(Vector2(float(xy[0]), float(xy[1])))
+			else:
+				for linha in main._geometria_linhas(geometria):
+					for xy in linha:
+						if xy is Array and xy.size() >= 2:
+							extras.append(Vector2(float(xy[0]), float(xy[1])))
+	for ponto in extras:
+		if first:
+			r = Rect2(ponto, Vector2.ZERO)
+			first = false
+		else:
+			r = r.expand(ponto)
 	if first:
 		r = area_rect()
 	ajustar(r)
+
+
+func zoom_na_camada(key: String) -> void:
+	var pontos: Array[Vector2] = []
+	match key:
+		"trechos", "nos":
+			for n in main.proj.get("nodes", []):
+				pontos.append(Net.pos(n))
+		"ruas":
+			for rua in main.topo.ruas:
+				for p in rua:
+					pontos.append(p)
+		"curvas":
+			for curva in main.topo.curvas:
+				var bb: Rect2 = curva.get("bb", Rect2())
+				pontos.append(bb.position)
+				pontos.append(bb.end)
+		"pontos":
+			for p in main.topo.pontos:
+				pontos.append(Vector2(p.x, p.y))
+		"mde":
+			if main.topo.mde != null:
+				var gt: Array = main.topo.mde.geotransform
+				pontos.append(Vector2(float(gt[0]), float(gt[2])))
+				pontos.append(Vector2(float(gt[0]) + float(gt[1]) * main.topo.mde.largura,
+					float(gt[2]) - float(gt[3]) * main.topo.mde.altura))
+		"bacias":
+			for bacia in main.proj.get("bacias", []):
+				for xy in bacia.get("poligono", []):
+					if xy is Array and xy.size() >= 2:
+						pontos.append(Vector2(float(xy[0]), float(xy[1])))
+		"ligacoes":
+			for ligacao in main.proj.get("ligacoes", []):
+				if not is_nan(float(ligacao.get("e", NAN))) and not is_nan(float(ligacao.get("n", NAN))):
+					pontos.append(Vector2(float(ligacao["e"]), float(ligacao["n"])))
+		_:
+			if key.begins_with("interferencia:"):
+				var nome := key.trim_prefix("interferencia:")
+				for feicao in main.proj.get("interferencias", {}).get("feicoes", []):
+					if str(feicao.get("camada", "")) != nome:
+						continue
+					for linha in Geo.linhas(feicao):
+						pontos.append_array(linha)
+			elif key.begins_with("outra:"):
+				var ident := key.trim_prefix("outra:")
+				for camada in main.proj.get("outras", []):
+					if str(camada.get("id", camada.get("nome", ""))) != ident:
+						continue
+					for feicao in camada.get("features", []):
+						var geometria: Dictionary = feicao.get("geometry", {})
+						if str(geometria.get("type", "")) == "Point":
+							var xy: Array = geometria.get("coordinates", [])
+							if xy.size() >= 2:
+								pontos.append(Vector2(float(xy[0]), float(xy[1])))
+						else:
+							for linha in main._geometria_linhas(geometria):
+								for xy in linha:
+									if xy is Array and xy.size() >= 2:
+										pontos.append(Vector2(float(xy[0]), float(xy[1])))
+	if pontos.is_empty():
+		main.set_status("A camada selecionada não contém elementos para ampliar.")
+		return
+	var limites := Rect2(pontos[0], Vector2.ZERO)
+	for ponto in pontos:
+		limites = limites.expand(ponto)
+	ajustar(limites)
 
 
 func centralizar(w: Vector2) -> void:
@@ -170,6 +337,38 @@ func centralizar(w: Vector2) -> void:
 	center = w
 	destaque = w
 	redesenhar()
+
+
+func localizar_trechos(ids: Array) -> bool:
+	var nos := Net.node_map(main.proj)
+	var trechos := Net.trecho_map(main.proj)
+	var limites := Rect2()
+	var primeiro := true
+	var encontrados: Array = []
+	for valor in ids:
+		var tid := int(valor)
+		var trecho: Dictionary = trechos.get(tid, {})
+		if trecho.is_empty():
+			continue
+		var montante = nos.get(int(trecho.get("ni", -1)))
+		var jusante = nos.get(int(trecho.get("nf", -1)))
+		if montante == null or jusante == null:
+			continue
+		var a := Net.pos(montante)
+		var b := Net.pos(jusante)
+		limites = Rect2(a, Vector2.ZERO) if primeiro else limites.expand(a)
+		limites = limites.expand(b)
+		primeiro = false
+		encontrados.append(tid)
+	if encontrados.is_empty():
+		return false
+	var margem := maxf(limites.size.x, limites.size.y) * 0.3
+	limites = limites.grow(maxf(margem, 2.0))
+	ajustar(limites)
+	trechos_destaque = encontrados
+	destaque = Vector2(NAN, NAN)
+	over.queue_redraw()
+	return true
 
 
 # ------------------------------------------------------------------ imagem de fundo
@@ -210,6 +409,13 @@ func _draw_base() -> void:
 		var a0 := w2s(Vector2(area.position.x, area.end.y))
 		var a1 := w2s(Vector2(area.end.x, area.position.y))
 		c.draw_texture_rect(bg_tex, Rect2(a0, a1 - a0), false)
+	if main.topo.mde != null and main.topo.mde.preview != null and main._layer_visible("mde"):
+		var gt: Array = main.topo.mde.geotransform
+		var m0 := w2s(Vector2(float(gt[0]), float(gt[2])))
+		var m1 := w2s(Vector2(float(gt[0]) + float(gt[1]) * main.topo.mde.largura,
+			float(gt[2]) - float(gt[3]) * main.topo.mde.altura))
+		var opacidade := clampf(float(main._layer_state("mde").get("opacidade", 1.0)), 0.0, 1.0)
+		c.draw_texture_rect(main.topo.mde.preview, Rect2(m0, m1 - m0), false, Color(1, 1, 1, opacidade))
 	# grade de coordenadas
 	if bool(opts.get("mostra_grid", true)):
 		var g := float(main.proj["area"]["grid"])
@@ -226,21 +432,48 @@ func _draw_base() -> void:
 		var a0 := w2s(Vector2(area.position.x, area.end.y))
 		var a1 := w2s(Vector2(area.end.x, area.position.y))
 		c.draw_rect(Rect2(a0, a1 - a0), Color(0.55, 0.58, 0.62), false, 1.0)
-	_draw_topo(c, vis)
-	_draw_cadastro(c)
-	_draw_rede(c, vis, pal)
+	var ordem_desenho: Array = main._camadas_ordem_desenho()
+	for spec in ordem_desenho:
+		var key := str(spec[0])
+		if key == "mde":
+			continue
+		if not camada_vetorial_habilitada(key):
+			continue
+		if key in ["curvas", "ruas", "pontos"]:
+			_draw_topo(c, vis, key)
+		elif key in ["bacias", "ligacoes"] or key.begins_with("interferencia:") or key.begins_with("outra:"):
+			_draw_cadastro(c, key)
+		elif key in ["trechos", "nos"]:
+			_draw_rede(c, vis, pal, key)
 
 
-func _draw_topo(c: Control, vis: Rect2) -> void:
+
+
+func camada_vetorial_habilitada(key: String) -> bool:
+	match key:
+		"curvas":
+			return int(main.opts.get("topo_desenho", 0)) != 2
+		"ruas":
+			return bool(main.opts.get("ruas_desenho", true))
+		"pontos":
+			return bool(main.opts.get("pontos_desenho", true))
+		_:
+			return true
+
+
+func _draw_topo(c: Control, vis: Rect2, only_key: String = "") -> void:
 	var opts: Dictionary = main.opts
 	var topo = main.topo
 	var modo := int(opts.get("topo_desenho", 0))
-	if modo != 2:
-		var cp := _cor("cor_principal", Color(0.93, 0.45, 0.25))
-		var cs := _cor("cor_secundaria", Color(0.98, 0.85, 0.35))
-		var leg := bool(opts.get("topo_legenda", true))
+	if (only_key == "" or only_key == "curvas") and modo != 2 and main._layer_visible("curvas"):
+		var style_curvas: Dictionary = main._layer_state("curvas")
+		var text_size := int(style_curvas.get("tamanho", 11))
+		var text_font: Font = main._layer_font("curvas")
+		var curve_width := float(style_curvas.get("espessura", 1.2))
+		var cp: Color = main._layer_color("curvas", _cor("cor_principal", Color(0.93, 0.45, 0.25)))
+		var cs: Color = main._layer_color("curvas_secundarias", _cor("cor_secundaria", Color(0.98, 0.85, 0.35)))
+		var leg := bool(opts.get("topo_legenda", true)) and bool(main._layer_state("curvas").get("rotulos", true))
 		var leg_int := float(opts.get("topo_leg_int", 5.0))
-		var passo := 3 if modo == 1 else 1
 		for cv in topo.curvas:
 			var bb: Rect2 = cv["bb"]
 			if not bb.intersects(vis, true):
@@ -252,69 +485,110 @@ func _draw_topo(c: Control, vis: Rect2) -> void:
 			var k := 0
 			while k < pts.size():
 				sp.append(w2s(pts[k]))
-				k += passo
-			if (pts.size() - 1) % passo != 0:
-				sp.append(w2s(pts[pts.size() - 1]))
+				k += 1
 			if sp.size() >= 2:
-				c.draw_polyline(sp, cp if principal else cs, 1.4 if principal else 1.0)
+				c.draw_polyline(sp, cp if principal else cs, curve_width + (0.5 if principal else 0.0))
 			if leg and pts.size() >= 2 and scale_px > 0.25:
 				if fmod(absf(z) + 1e-4, leg_int) < 1e-3:
 					var pm := w2s(pts[pts.size() / 2])
-					c.draw_string(_font, pm + Vector2(2, -2), _z(z), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, cp.darkened(0.25))
+					c.draw_string(text_font, pm + Vector2(2, -2), _z(z), HORIZONTAL_ALIGNMENT_LEFT, -1, text_size, cp.darkened(0.25))
 		if bool(opts.get("topo_texto", false)):
 			for t in topo.textos:
 				if vis.has_point(t["p"]):
-					c.draw_string(_font, w2s(t["p"]), str(t["s"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.4, 0.4, 0.4))
-	if bool(opts.get("ruas_desenho", true)):
-		var cr := _cor("cor_ruas", Color(0.2, 0.62, 0.72))
+					c.draw_string(text_font, w2s(t["p"]), str(t["s"]), HORIZONTAL_ALIGNMENT_LEFT, -1, text_size, cp)
+	if (only_key == "" or only_key == "ruas") and bool(opts.get("ruas_desenho", true)) and main._layer_visible("ruas"):
+		var cr: Color = main._layer_color("ruas", _cor("cor_ruas", Color(0.2, 0.62, 0.72)))
+		var road_width := float(main._layer_state("ruas").get("espessura", 1.0))
 		for rua in topo.ruas:
 			var sp := PackedVector2Array()
 			for p in rua:
 				sp.append(w2s(p))
 			if sp.size() >= 2:
-				c.draw_polyline(sp, cr, 1.0)
-	if bool(opts.get("pontos_desenho", true)) and topo.pontos.size() > 0:
-		var cpt := _cor("cor_pontos", Color(0.15, 0.45, 0.75))
-		var val := bool(opts.get("pontos_valor", true)) and scale_px > 0.6
+				c.draw_polyline(sp, cr, road_width)
+	if (only_key == "" or only_key == "pontos") and bool(opts.get("pontos_desenho", true)) and main._layer_visible("pontos") and topo.pontos.size() > 0:
+		var cpt: Color = main._layer_color("pontos", _cor("cor_pontos", Color(0.15, 0.45, 0.75)))
+		var style_points: Dictionary = main._layer_state("pontos")
+		var point_font: Font = main._layer_font("pontos")
+		var val := bool(opts.get("pontos_valor", true)) and bool(style_points.get("rotulos", true)) and scale_px > 0.6
+		var point_width := float(style_points.get("espessura", 1.0))
 		for p in topo.pontos:
 			var w := Vector2(p.x, p.y)
 			if not vis.has_point(w):
 				continue
 			var s := w2s(w)
-			c.draw_line(s - Vector2(4, 0), s + Vector2(4, 0), cpt, 1.0)
-			c.draw_line(s - Vector2(0, 4), s + Vector2(0, 4), cpt, 1.0)
+			c.draw_line(s - Vector2(4, 0), s + Vector2(4, 0), cpt, point_width)
+			c.draw_line(s - Vector2(0, 4), s + Vector2(0, 4), cpt, point_width)
 			if val:
-				c.draw_string(_font, s + Vector2(4, -3), _z(p.z), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, cpt)
+				c.draw_string(point_font, s + Vector2(4, -3), _z(p.z), HORIZONTAL_ALIGNMENT_LEFT, -1, int(style_points.get("tamanho", 11)), cpt)
 
 
 ## Bacias (contorno verde), interferências (tracejado por camada) e ligações (quadradinhos).
-func _draw_cadastro(c: Control) -> void:
-	for b in main.proj.get("bacias", []):
-		var pts := PackedVector2Array()
-		for v in b.get("poligono", []):
-			pts.append(w2s(Vector2(float(v[0]), float(v[1]))))
-		if pts.size() >= 3:
-			pts.append(pts[0])
-			c.draw_polyline(pts, Color(0.2, 0.6, 0.3, 0.9), 2.0 if str(b.get("pai", "")) == "" else 1.2)
-			c.draw_string(_font, pts[0] + Vector2(4, 14), "Bacia %s" % str(b.get("id", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.15, 0.45, 0.2))
+func _draw_cadastro(c: Control, only_key: String = "") -> void:
+	if (only_key == "" or only_key == "bacias") and main._layer_visible("bacias"):
+		var bacia_state: Dictionary = main._layer_state("bacias")
+		var bacia_font: Font = main._layer_font("bacias")
+		for b in main.proj.get("bacias", []):
+			var pts := PackedVector2Array()
+			for v in b.get("poligono", []):
+				pts.append(w2s(Vector2(float(v[0]), float(v[1]))))
+			if pts.size() >= 3:
+				pts.append(pts[0])
+				c.draw_polyline(pts, main._layer_color("bacias", Color(0.2, 0.6, 0.3, 0.9)), 2.0 if str(b.get("pai", "")) == "" else 1.2)
+				if bool(bacia_state.get("rotulos", true)):
+					c.draw_string(bacia_font, pts[0] + Vector2(4, 14), "Bacia %s" % str(b.get("id", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, int(bacia_state.get("tamanho", 11)), Color(0.15, 0.45, 0.2))
 	var interf: Dictionary = main.proj.get("interferencias", {})
 	var camadas: Array = interf.get("camadas", [])
 	for f in interf.get("feicoes", []):
-		var cor: Color = CORES_CAMADA[maxi(camadas.find(str(f["camada"])), 0) % CORES_CAMADA.size()]
+		var layer_key := "interferencia:" + str(f["camada"])
+		if only_key != "" and only_key != layer_key:
+			continue
+		if not main._layer_visible(layer_key):
+			continue
+		var layer_style: Dictionary = main._layer_state(layer_key)
+		var layer_font: Font = main._layer_font(layer_key)
+		var cor: Color = main._layer_color(layer_key, CORES_CAMADA[maxi(camadas.find(str(f["camada"])), 0) % CORES_CAMADA.size()])
 		for linha in Geo.linhas(f):
 			if linha.size() == 1:
 				c.draw_circle(w2s(linha[0]), 3.5, cor)
 				continue
 			for k in linha.size() - 1:
-				c.draw_dashed_line(w2s(linha[k]), w2s(linha[k + 1]), cor, 2.0, 8.0)
-			if linha.size() >= 2:
-				c.draw_string(_font, w2s(linha[0]) + Vector2(4, -4), "%s %s" % [f["camada"], f["id"]], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, cor)
-	for r in main.proj.get("ligacoes", []):
-		if is_nan(float(r["e"])) or is_nan(float(r["n"])):
+				c.draw_dashed_line(w2s(linha[k]), w2s(linha[k + 1]), cor, float(layer_style.get("espessura", 2.0)), 8.0)
+			if linha.size() >= 2 and bool(layer_style.get("rotulos", true)):
+				c.draw_string(layer_font, w2s(linha[0]) + Vector2(4, -4), "%s %s" % [f["camada"], f["id"]], HORIZONTAL_ALIGNMENT_LEFT, -1, int(layer_style.get("tamanho", 10)), cor)
+	for layer in main.proj.get("outras", []):
+		var ident := str(layer.get("id", "")); var layer_key := "outra:" + ident
+		if only_key != "" and only_key != layer_key:
 			continue
-		var p := w2s(Vector2(float(r["e"]), float(r["n"])))
-		var cor := Color(0.2, 0.5, 0.2) if bool(r["valido"]) else Color(0.85, 0.15, 0.15)
-		c.draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), cor, false, 1.5)
+		if not main._layer_visible(layer_key): continue
+		var style: Dictionary = main._layer_state(layer_key)
+		var cor: Color = main._layer_color(layer_key, Color(0.55, 0.35, 0.72, 0.9))
+		for feat in layer.get("features", []):
+			var geom: Dictionary = feat.get("geometry", {})
+			var linhas: Array = main._geometria_linhas(geom)
+			if str(geom.get("type", "")) == "Point": linhas = [[geom.get("coordinates", [])]]
+			elif str(geom.get("type", "")) == "MultiPoint":
+				linhas = []
+				for pt in geom.get("coordinates", []): linhas.append([pt])
+			for linha in linhas:
+				if linha.is_empty(): continue
+				if linha.size() == 1:
+					var xy: Array = linha[0]
+					if xy.size() >= 2:
+						var pt := w2s(Vector2(float(xy[0]), float(xy[1])))
+						c.draw_circle(pt, 3.0, cor)
+						var label := str(feat.get("properties", {}).get("texto", ""))
+						if label != "": c.draw_string(main._layer_font(layer_key), pt + Vector2(5, -4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, int(style.get("tamanho", 10)), cor)
+				else:
+					var screen := PackedVector2Array()
+					for xy in linha: screen.append(w2s(Vector2(float(xy[0]), float(xy[1]))))
+					if screen.size() >= 2: c.draw_polyline(screen, cor, float(style.get("espessura", 1.5)))
+	if (only_key == "" or only_key == "ligacoes") and main._layer_visible("ligacoes"):
+		for r in main.proj.get("ligacoes", []):
+			if is_nan(float(r["e"])) or is_nan(float(r["n"])):
+				continue
+			var p := w2s(Vector2(float(r["e"]), float(r["n"])))
+			var cor := Color(0.2, 0.5, 0.2) if bool(r["valido"]) else Color(0.85, 0.15, 0.15)
+			c.draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), cor, false, 1.5)
 
 
 func _z(v: float) -> String:
@@ -331,19 +605,37 @@ func rotulo_trecho(t: Dictionary, r, nodes: Dictionary) -> String:
 	return "%s m" % main.fmt(Net.comprimento(nodes, t), 2)
 
 
-func _draw_rede(c: Control, _vis: Rect2, pal: Dictionary) -> void:
+func _draw_rede(c: Control, _vis: Rect2, pal: Dictionary, only_key: String = "") -> void:
 	var opts: Dictionary = main.opts
 	var nodes := Net.node_map(main.proj)
 	var res: Dictionary = main.results
-	var valido: bool = main.resultados_validos
-	var lw := float(opts.get("espessura", 2.0))
-	var azul := Color(0.12, 0.25, 0.75)
+	var valido: bool = main.resultados_validos and (tema == "" or main.resultados_atuais)
+	var segment_style: Dictionary = main._layer_state("trechos")
+	var node_style: Dictionary = main._layer_state("nos")
+	var segment_font: Font = main._layer_font("trechos")
+	var node_font: Font = main._layer_font("nos")
+	var lw := float(segment_style.get("espessura", opts.get("espessura", 2.0)))
+	var azul: Color = main._layer_color("trechos", Color(0.12, 0.25, 0.75))
 	var verm := Color(0.85, 0.1, 0.1)
-	var rot_tr := bool(opts.get("rotulo_trecho", true))
+	var amarelo_obs := Color(0.98, 0.78, 0.08)
+	var trechos_com_alerta := {}
+	if valido:
+		var nomes_trecho := {}
+		for trecho in main.proj["trechos"]:
+			nomes_trecho[str(trecho["nome"])] = int(trecho["id"])
+		for alerta in res.get("alertas", []):
+			for nome_trecho in alerta.get("trechos", []):
+				if nomes_trecho.has(str(nome_trecho)):
+					trechos_com_alerta[int(nomes_trecho[str(nome_trecho)])] = true
+	var rot_tr := bool(opts.get("rotulo_trecho", true)) and bool(segment_style.get("rotulos", true))
 	# rótulo vermelho do trecho: resultado (ø, L, I) depois de dimensionar; antes disso,
 	# só a extensão, logo depois de traçar (fase 8, SPEC-8.08)
 	var rot_res := bool(opts.get("rotulo_resultado", true))
 	for t in main.proj["trechos"]:
+		if only_key == "nos":
+			continue
+		if not main._layer_visible("trechos"):
+			break
 		var a = nodes.get(int(t["ni"]))
 		var b = nodes.get(int(t["nf"]))
 		if a == null or b == null:
@@ -352,14 +644,20 @@ func _draw_rede(c: Control, _vis: Rect2, pal: Dictionary) -> void:
 		var sb := w2s(Net.pos(b))
 		var mk := marked.has(int(t["id"]))
 		var col := verm if mk else azul
-		var r = res.get("rows", {}).get(int(t["id"])) if valido else null
-		c.draw_line(sa, sb, col, lw, true)
+		var r: Variant = res.get("rows", {}).get(int(t["id"])) if valido else null
+		var tematico: bool = mapa.cores.has(int(t.id))
+		if tematico:
+			col = mapa.cores[int(t.id)]
+			if mk:
+				c.draw_line(sa, sb, Color("202537"), maxf(4.0, lw) + 5.0, true)
+		c.draw_line(sa, sb, col, maxf(4.0, lw) if tematico else lw, true)
 		var mid := (sa + sb) / 2.0
 		var dir := (sb - sa).normalized() if sa.distance_to(sb) > 0.1 else Vector2.RIGHT
 		# caixa de indicação de sentido (clique aqui para o trecho)
 		var box := Rect2(mid - Vector2(7, 6), Vector2(14, 12))
 		c.draw_rect(box, Color.WHITE)
-		var bcol := verm if mk else (Color(0.85, 0.45, 0.0) if r != null and int(r["status"]) > 0 else col)
+		var tem_observacao := trechos_com_alerta.has(int(t["id"])) or (r != null and int(r["status"]) > 0)
+		var bcol: Color = verm if mk else (amarelo_obs if tem_observacao and not tematico else col)
 		c.draw_rect(box, bcol, false, 1.2)
 		var tip := mid + dir * 5.0
 		var tail := mid - dir * 4.0
@@ -367,7 +665,7 @@ func _draw_rede(c: Control, _vis: Rect2, pal: Dictionary) -> void:
 		c.draw_line(tail, tip, bcol, 1.5)
 		c.draw_colored_polygon(PackedVector2Array([tip, tip - dir * 3.5 + nrm * 2.5, tip - dir * 3.5 - nrm * 2.5]), bcol)
 		if rot_tr:
-			c.draw_string(_font, mid + Vector2(8, -6), str(t["nome"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.05, 0.05, 0.2))
+			c.draw_string(segment_font, mid + Vector2(8, -6), str(t["nome"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(segment_style.get("tamanho", 11)), Color(0.05, 0.05, 0.2))
 		if rot_res:
 			var txt := rotulo_trecho(t, r, nodes)
 			var tsz := _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
@@ -387,25 +685,41 @@ func _draw_rede(c: Control, _vis: Rect2, pal: Dictionary) -> void:
 				var base_y := 4.0 if lado_n.dot(Vector2(-leitura.y, leitura.x)) > 0.0 else 4.0
 				c.draw_string(_font, Vector2(-tsz.x / 2.0, base_y), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.75, 0.12, 0.12))
 				c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	var rot_no := bool(opts.get("rotulo_no", true))
-	var res_nodes: Dictionary = res.get("nodes", {}) if valido else {}
+	if only_key == "trechos":
+		return
+	var rot_no := bool(opts.get("rotulo_no", true)) and bool(node_style.get("rotulos", true))
+
+	var res_nodes: Dictionary = res.get("nodes", {}) if valido and main.resultados_atuais else {}
 	for n in main.proj["nodes"]:
+		if not main._layer_visible("nos"):
+			break
 		var s := w2s(Net.pos(n))
 		if s.x < -40 or s.y < -40 or s.x > size.x + 40 or s.y > size.y + 40:
 			continue
 		var tipo := str(n["tipo"])
 		if res_nodes.has(int(n["id"])):
 			tipo = str(res_nodes[int(n["id"])]["tipo"])
-		_simbolo(c, s, tipo, azul)
+		_simbolo(c, s, tipo, main._layer_color("nos", Color(0.12, 0.25, 0.75)))
+		var nr: Dictionary = res_nodes.get(int(n.id), {})
+		if bool(nr.get("degrau", false)) or tipo in ["PD", "ID"]:
+			var v := Net.vetor_entrada(main.proj, int(nr.get("entrada_degrau", -1)))
+			_marca_degrau(c, s, Vector2(v.x, -v.y), main._layer_color("nos", Color(0.12, 0.25, 0.75)))
 		if sel_nos.has(int(n["id"])):
 			c.draw_rect(Rect2(s - Vector2(9, 9), Vector2(18, 18)), verm, false, 1.6)
 		if rot_no:
-			c.draw_string(_font, s + Vector2(7, -5), str(n["nome"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.05, 0.05, 0.25))
-			c.draw_string(_font, s + Vector2(7, 9), main.fmt(n["ct"], 2), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.1, 0.5, 0.75))
+			c.draw_string(node_font, s + Vector2(7, -5), str(n["nome"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(node_style.get("tamanho", 12)), main._layer_color("nos", Color(0.05, 0.05, 0.25)))
+			c.draw_string(node_font, s + Vector2(7, 9), main.fmt(n["ct"], 2), HORIZONTAL_ALIGNMENT_LEFT, -1, int(node_style.get("tamanho", 10)), main._layer_color("nos", Color(0.1, 0.5, 0.75)))
 		if not bool(n.get("ct_ok", true)):
 			c.draw_line(s + Vector2(-7, -7), s + Vector2(7, 7), verm, 2.5)
 			c.draw_line(s + Vector2(-7, 7), s + Vector2(7, -7), verm, 2.5)
 
+
+func _marca_degrau(c: Control, p: Vector2, entrada: Vector2, cor: Color) -> void:
+	var normal := Vector2(-entrada.y, entrada.x)
+	var centro := p + entrada * 4.5
+	var u := entrada * 2.3
+	var v := normal * 1.6
+	c.draw_colored_polygon(PackedVector2Array([centro - u - v, centro + u - v, centro + u + v, centro - u + v]), cor)
 
 func _simbolo(c: Control, s: Vector2, tipo: String, col: Color) -> void:
 	var r := 5.0
@@ -415,7 +729,7 @@ func _simbolo(c: Control, s: Vector2, tipo: String, col: Color) -> void:
 			c.draw_rect(Rect2(s - Vector2(r, r), Vector2(r, r) * 2), col, false, 1.4)
 			c.draw_line(s - Vector2(r, r), s + Vector2(r, r), col, 1.0)
 			c.draw_line(s + Vector2(-r, r), s + Vector2(r, -r), col, 1.0)
-		"PI":
+		"PI", "ID":
 			c.draw_circle(s, r, Color.WHITE)
 			c.draw_arc(s, r, 0, TAU, 20, col, 1.4)
 			var k := r * 0.7
@@ -423,7 +737,7 @@ func _simbolo(c: Control, s: Vector2, tipo: String, col: Color) -> void:
 			c.draw_line(s + Vector2(-k, k), s + Vector2(k, -k), col, 1.0)
 		"TL":
 			c.draw_circle(s, 3.5, col)
-		"TQ", "TT":
+		"TQ", "TT", "IQ":
 			c.draw_circle(s, r, Color.WHITE)
 			c.draw_arc(s, r, 0, TAU, 20, col, 1.4)
 			var pts := PackedVector2Array([s])
@@ -431,15 +745,14 @@ func _simbolo(c: Control, s: Vector2, tipo: String, col: Color) -> void:
 				var a := -PI / 2.0 + PI * k / 10.0
 				pts.append(s + Vector2(cos(a), sin(a)) * r)
 			c.draw_colored_polygon(pts, col)
+		"TP":
+			c.draw_circle(s, r, Color.WHITE)
+			c.draw_arc(s, r, 0, TAU, 20, col, 1.4)
+			c.draw_line(s - Vector2(r, 0), s + Vector2(r, 0), col, 1.4)
 		"TR":
 			c.draw_circle(s, r, Color.WHITE)
 			c.draw_arc(s, r, 0, TAU, 20, col, 1.4)
 			c.draw_circle(s, 1.6, col)
-		"TP":
-			# TIL de passagem: círculo com anel interno
-			c.draw_circle(s, r, Color.WHITE)
-			c.draw_arc(s, r, 0, TAU, 20, col, 1.4)
-			c.draw_arc(s, r * 0.5, 0, TAU, 14, col, 1.2)
 		_:
 			c.draw_circle(s, r, Color.WHITE)
 			c.draw_arc(s, r, 0, TAU, 20, col, 1.4)
@@ -450,12 +763,6 @@ func _draw_over() -> void:
 		_font = get_theme_default_font()
 	var c := over
 	_draw_previa(c)
-	if bool(main.opts.get("rastro", true)) and not rastro.is_empty() and (previa.is_empty() or not (tracing or drag_node >= 0)):
-		for rr in rastro.get("raios", []):
-			c.draw_line(w2s(rr[0]), w2s(rr[1]), Color(0.5, 0.5, 0.5, 0.6), 1.0)
-		var par: Array = rastro.get("par", [])
-		if par.size() == 2:
-			c.draw_line(w2s(par[0]), w2s(par[1]), Color(0.85, 0.0, 0.85), 2.0)
 	if tracing and trace_from >= 0:
 		var n = Net.node_map(main.proj).get(trace_from)
 		if n != null:
@@ -490,6 +797,21 @@ func _draw_over() -> void:
 		c.draw_rect(Rect2(win_a, mouse_s - win_a).abs(), Color(0.1, 0.4, 0.9, 0.08))
 	if not is_nan(destaque.x):
 		c.draw_arc(w2s(destaque), 22, 0, TAU, 40, Color(0.9, 0.0, 0.8), 3.0)
+	if not trechos_destaque.is_empty():
+		var nos := Net.node_map(main.proj)
+		var trechos := Net.trecho_map(main.proj)
+		for tid in trechos_destaque:
+			var trecho: Dictionary = trechos.get(int(tid), {})
+			if trecho.is_empty():
+				continue
+			var montante = nos.get(int(trecho.get("ni", -1)))
+			var jusante = nos.get(int(trecho.get("nf", -1)))
+			if montante == null or jusante == null:
+				continue
+			var a := w2s(Net.pos(montante))
+			var b := w2s(Net.pos(jusante))
+			c.draw_line(a, b, Color("#fff8dc"), 9.0, true)
+			c.draw_line(a, b, mapa.cores.get(int(tid), Color("#e3344b")), 5.0, true)
 
 
 ## Raio de busca e retas da interpolação em volta do ponto onde o próximo PV vai ficar.
@@ -577,18 +899,18 @@ func buscar_snap(s: Vector2, excluir := -1, nos := true) -> Dictionary:
 				"rotulo": "%s %s" % [str(n["tipo"]), str(n["nome"])]})
 	var topo = main.topo
 	var opts: Dictionary = main.opts
-	if bool(opts.get("pontos_desenho", true)) and topo.tem_pontos():
+	if camada_vetorial_habilitada("pontos") and main._layer_visible("pontos") and topo.tem_pontos():
 		var pp: Dictionary = topo.ponto_proximo(w, r)
 		if bool(pp["ok"]):
 			cand.append({"w": Vector2(pp["pt"].x, pp["pt"].y), "tipo": "pc", "prio": 1, "dist_px": float(pp["dist"]) * scale_px,
 				"z": float(pp["pt"].z), "rotulo": "Ponto cotado %s m" % main.fmt(pp["pt"].z, 2)})
-	if bool(opts.get("ruas_desenho", true)) and not topo.ruas.is_empty():
+	if camada_vetorial_habilitada("ruas") and main._layer_visible("ruas") and not topo.ruas.is_empty():
 		var rr: Dictionary = topo.rua_proxima(w, r, r)
 		if bool(rr["ok"]):
 			var vert := bool(rr["vertice"])
 			cand.append({"w": rr["ponto"], "tipo": "vertice" if vert else "rua", "prio": 2 if vert else 3,
 				"dist_px": float(rr["dist"]) * scale_px, "rotulo": "Rua (vértice)" if vert else "Rua"})
-	if int(opts.get("topo_desenho", 0)) != 2 and topo.tem_curvas():
+	if camada_vetorial_habilitada("curvas") and main._layer_visible("curvas") and topo.tem_curvas():
 		var cv: Dictionary = topo.curva_proxima(w, r)
 		if bool(cv["ok"]):
 			cand.append({"w": cv["ponto"], "tipo": "curva", "prio": 3, "dist_px": float(cv["dist"]) * scale_px,
@@ -728,6 +1050,9 @@ func encerrar_tracado() -> bool:
 		sel_nos.erase(trace_from)
 	tracing = false
 	trace_from = -1
+	_limpar_interpolacao()
+	if over:
+		over.queue_redraw()
 	return removeu
 
 
@@ -854,6 +1179,7 @@ func _gui_input(ev: InputEvent) -> void:
 
 func _left_press(s: Vector2, shift: bool, ctrl: bool) -> void:
 	destaque = Vector2(NAN, NAN)
+	trechos_destaque.clear()
 	if mode == "pan":
 		panning = true
 		return
@@ -953,7 +1279,6 @@ func _left_release(s: Vector2) -> void:
 					if cr.has("w"):
 						n["e"] = cr["w"].x
 						n["n"] = cr["w"].y
-				rastro = cr
 			main.on_changed("mover")
 			main.set_status("Nó %s movido." % str(n["nome"]) if n != null else "")
 		else:
@@ -962,7 +1287,8 @@ func _left_release(s: Vector2) -> void:
 			main.on_marcados()
 			redesenhar()
 		drag_node = -1
-		previa = {}
+		drag_snap = {}
+		_limpar_interpolacao()
 		over.queue_redraw()
 
 
@@ -1020,34 +1346,6 @@ func _continuar_de(nid: int) -> void:
 	over.queue_redraw()
 
 
-## Liga o traçado em andamento ao nó existente "nid" (afluente). "tipo" é o novo tipo
-## do TL de início de rede, quando ele precisa ser escolhido. Um passo só de desfazer.
-func concluir_ligacao(nid: int, tipo: String) -> bool:
-	if not tracing or not Net.node_map(main.proj).has(trace_from):
-		return false
-	var r := Net.ligar(main.proj, main.db, trace_from, nid, trace_col, tipo)
-	if not bool(r["ok"]):
-		main.set_status(str(r["motivo"]))
-		return false
-	tracing = false
-	trace_from = -1
-	main.on_changed("traçado")
-	var extra := ""
-	if tipo != "":
-		extra = " O TL %s passou a ser %s." % [Net.nome_no(main.proj, nid), _nome_tipo(tipo)]
-	for c in r["convertidos"]:
-		extra += " O nó %s passou a ser PV (%d entradas)." % [str(c["nome"]), Net.entradas(main.proj, int(c["id"])).size()]
-	main.set_status("Trecho %s ligado ao nó existente (afluente). Traçado finalizado.%s" % [str(r["trecho"]["nome"]), extra])
-	return true
-
-
-func _nome_tipo(tipo: String) -> String:
-	for o in Net.OPCOES_TL:
-		if o[0] == tipo:
-			return o[1]
-	return tipo
-
-
 func _tracar_ate(s: Vector2, nid: int, cur := {}) -> void:
 	if nid == trace_from:
 		return
@@ -1062,12 +1360,17 @@ func _tracar_ate(s: Vector2, nid: int, cur := {}) -> void:
 			else:
 				main.set_status(str(regra["motivo"]))
 			return
-		if Net.precisa_escolher_tipo(main.proj, nid):
-			# TL de início de rede: o usuário escolhe PV, PI ou TIL de passagem (SPEC-8.02);
-			# a ligação só acontece depois da escolha (concluir_ligacao)
-			main.perguntar_tipo_tl(trace_from, nid)
-			return
-		concluir_ligacao(nid, "")
+		# TL que passa a receber rede: o usuário escolhe TIL de passagem, PI ou PV (janela da
+		# versão 1.1 do engenheiro); a ligação só acontece depois da escolha
+		var destino: Dictionary = Net.node_map(main.proj)[nid]
+		if str(destino["tipo"]) == "TL":
+			var origem := trace_from
+			var coletor := trace_col
+			main.dlg.converter_tl(str(destino["nome"]), func (tipo: String):
+				if tracing and trace_from == origem and trace_col == coletor:
+					_ligar_existente(nid, tipo))
+		else:
+			_ligar_existente(nid)
 		return
 	if cur.is_empty():
 		cur = ponto_cursor(s)
@@ -1085,3 +1388,31 @@ func _tracar_ate(s: Vector2, nid: int, cur := {}) -> void:
 		main.set_status("Atenção: trecho %s com %s m, maior que a distância máxima entre PVs." % [str(t["nome"]), main.fmt(l, 2)])
 	else:
 		main.set_status("Trecho %s criado (%s m)." % [str(t["nome"]), main.fmt(l, 2)])
+
+
+
+## Liga o traçado em andamento ao nó existente "nid" (afluente). "tipo" é o novo tipo do TL
+## que passa a receber rede (TP, PI ou PV). As regras ficam em Net.ligar; um passo só de desfazer.
+func _ligar_existente(nid: int, tipo := "") -> bool:
+	if not tracing or not Net.node_map(main.proj).has(trace_from):
+		return false
+	var r := Net.ligar(main.proj, main.db, trace_from, nid, trace_col, tipo)
+	if not bool(r["ok"]):
+		if str(r["regra"]) in ["sem_saida", "max_entradas", "laco"]:
+			main.alertar("Ligação não permitida", str(r["motivo"]))
+		else:
+			main.set_status(str(r["motivo"]))
+		return false
+	tracing = false
+	trace_from = -1
+	_limpar_interpolacao()
+	main.on_changed("traçado")
+	var extra := ""
+	if tipo != "" and str(r["tipo"]) != tipo:
+		extra = " Confluência convertida para PV."
+	elif tipo != "":
+		extra = " O nó %s passou a ser %s." % [Net.nome_no(main.proj, nid), Net.nome_opcao_tl(tipo)]
+	for c in r["convertidos"]:
+		extra += " O nó %s passou a ser PV (%d entradas)." % [str(c["nome"]), Net.entradas(main.proj, int(c["id"])).size()]
+	main.set_status("Trecho %s ligado ao nó existente. Traçado finalizado.%s" % [str(r["trecho"]["nome"]), extra])
+	return true

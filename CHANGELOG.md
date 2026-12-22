@@ -1,5 +1,41 @@
 # Notas de versão
 
+## Não publicado — 1.2.0: OpenEsg, com a versão 1.1 do engenheiro integrada
+
+O programa passa a se chamar **OpenEsg**. Esta versão junta a versão 1.1 feita pelo engenheiro (distribuída como `OpenEsg-1.1-Instalador.zip`) com o que veio na 0.3.0-alpha.1 (atualização automática, correção da lâmina e regras do traçado). Ela recebe o número 1.2.0 para ficar acima das duas. Onde as duas versões resolviam a mesma coisa, ficaram a interface e as regras do engenheiro. As decisões estão em `tests/DECISOES.md` (seção Fase 10).
+
+### Nome, pasta de dados e atualização
+- Executáveis e zips se chamam `OpenEsg` (`OpenEsg-1.2.0-windows-x86_64.zip`, `OpenEsg.exe`). Os zips trazem a pasta `Exemplo` (rede pronta em `.oesg` e o DXF) e o `Licencas.txt` (Godot e bibliotecas de terceiros).
+- A pasta de dados passa a ser `%APPDATA%\OpenEsg` (Windows) ou `~/.local/share/OpenEsg` (Linux). Na primeira abertura, os dados da pasta do DimEsgoto são copiados para lá, sem substituir arquivos já existentes.
+- Quem tem a 0.3.0-alpha.1 recebe a 1.2.0 pela atualização automática. Por isso, o manifesto continua com o nome `dimesgoto-atualizacao.json` e o mesmo formato. Só o User-Agent do atualizador passou a ser `OpenEsg/<versão>`.
+- O programa abre com um projeto em branco. A rede de exemplo fica em Cálculos › Carregar rede de exemplo.
+
+### Da versão 1.1 do engenheiro
+- Perfis de cálculo da NBR 9649 (n = 0,013) e da NBR 14486 (PVC, n = 0,010), com a declividade mínima de cada norma. Trechos com situação Interceptor seguem a NBR 12207. O diâmetro é escolhido por busca contínua na tabela de tubos.
+- Nos perfis de rugosidade antigos, uma declividade mínima construtiva configurada até 0,00455 m/m é usada como está; a falta de tensão trativa e a declividade abaixo da NBR viram advertências.
+- O tipo do nó acompanha o degrau calculado: PV, PI ou TIL com degrau ou com tubo de queda (PV-D, TQ-PV, PI-D, PI-TQ, TIL-TQ). Numa rede toda de plástico, o PV sem degrau vira TIL (TR). TL não aceita vazão pontual. Um TIL de passagem com 2 entradas ou 2 saídas vira PV.
+- Renumeração opcional no padrão 1-1, 1-2… ao dimensionar ("Renumerar nós, coletores e trechos ao dimensionar"). O coletor 1 é o caminho mais extenso, e o traçado inicial usa nomes provisórios T1, T2…
+- Exportação da planta num único comando, Saídas › Exportar planta para DXF. Ele tem escolha de camadas, escala e padrão gráfico (SANCAD, CESG ou personalizado em TXT), e Saídas › Comparar padrões gráficos mostra os padrões lado a lado. Com o cálculo bloqueado, sai só o traçado. O comando "Exporta traçado para DXF" da 0.3.0-alpha.1 foi absorvido por este.
+- Mapa temático, painel de camadas, impressão em escala, resumo executivo, interferências no perfil, Rede › Verificar rede e Rede › Editar seleção (propriedades em lote, unir trechos, inverter sentido, alinhar nós).
+- Projeto salvo em `.oesg` (padrão), GeoPackage ou `.esg`. Topografia lida de DXF, GeoPackage ou Shapefile, e MDE em GeoTIFF para a cota dos PVs. Ao ler um DXF num projeto novo, os resultados vão para uma pasta `Resultados_<nome do DXF>` ao lado dele.
+- Banco de custos com preços de referência SINAPI (10/2026, SP). Os preços SINAPI só preenchem tubos com preço zero, e nomes antigos de material passam a "PVC". A tabela de reduções saiu do banco e do orçamento.
+- Depois de Ctrl+D, as observações ficam só na Planilha de observações, sem janela de alertas. O dimensionamento pode perguntar antes se o projeto ainda não foi salvo e se a rede é toda de plástico.
+- Menus reorganizados (Arquivo, Exibir, Camadas, Rede, Cálculos, Saídas, Banco de dados, Ajuda), barras de ferramentas (Dividir, Deslocar e Perfil passaram para elas) e nova logo.
+
+### Mantido da 0.3.0-alpha.1
+- Lâmina conferida também com a vazão de início de plano (motor-4.2 = motor 4.1 do engenheiro + essa correção). Na 1.1 do engenheiro, o caso de 35 l/s no início e 20 l/s no fim saía em ø350 com o tubo cheio (y/D 1,00) e aprovado; aqui sai em ø400, com y/D 0,67 e 0,52.
+- Atualização automática, conversão do TL ao receber 2 ou mais trechos, alerta de TL no meio da rede, extensão do trecho ao traçar, motivos do bloqueio da exportação e aviso de TIL de passagem acima de DN 300.
+
+### Correções
+- Projetos reabertos voltavam com `rug_iter_i` e `rug_iter_f` como número decimal, o que mudava a planilha de resultados (T5-02).
+- Ligar um trecho num TIL de passagem que vira PV agora entra na lista de nós convertidos, como as outras conversões.
+- A Ajuda indicava a pasta antiga do registro de erros.
+
+### Testes
+- Fase 10 (`tests/PHASE-10.md`): T10-01 a T10-12, cobrindo o nome e a abertura em branco, a migração dos dados do DimEsgoto, os formatos de projeto, os perfis NBR e o interceptor, os degraus e o tipo do nó, o TIL de passagem, o banco de custos, a exportação da planta pela janela, os menus, os módulos novos e a atualização automática.
+- Fase 8: T8-06, T8-07, T8-09 e T8-10, que esperavam respostas do engenheiro, foram respondidos pela 1.1 e agora são testados.
+- A referência do EVAL-002 foi refeita: os diâmetros não mudam, e o orçamento do exemplo passou de R$ 81.911,25 para R$ 336.274,94 com os preços SINAPI. Os testes que mudaram por causa da 1.1 estão justificados em `tests/DECISOES.md`, nenhum foi removido.
+
 ## 0.3.0-alpha.1 — versão de teste: conversão do TL, lâmina e atualização automática
 
 Primeira versão de teste com os pedidos do engenheiro de 17/11/2026 (onda A da fase 8) e a primeira com atualização automática. Texto do release: [docs/NOTAS-v0.3.0-alpha.1.md](docs/NOTAS-v0.3.0-alpha.1.md).

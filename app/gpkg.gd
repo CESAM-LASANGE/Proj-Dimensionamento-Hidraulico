@@ -6,6 +6,7 @@ extends RefCounted
 ## resultado aprovado e atualizado, os resultados do dimensionamento. Abre no QGIS/ArcGIS.
 
 const Net = preload("res://net.gd")
+const SqliteLeitor = preload("res://sqlite_leitor.gd")
 
 const PAGE := 4096
 const APP_ID := 0x47504B47 # "GPKG"
@@ -29,13 +30,81 @@ static func rede(proj: Dictionary, res := {}) -> PackedByteArray:
 
 
 ## Código EPSG citado na referência do projeto (ex.: "SIRGAS 2000 / UTM 22S (EPSG:31982)"); -1 se não houver.
+static func projeto(proj: Dictionary, res: Dictionary, texto: String) -> PackedByteArray:
+	var g = load("res://gpkg.gd").new()
+	return g._montar_rede(proj, res, texto)
+
+
+static func _hash_camadas(pvs: Array, trechos: Array) -> String:
+	var h := HashingContext.new()
+	h.start(HashingContext.HASH_SHA256)
+	for tabela in [pvs, trechos]:
+		h.update(_varint(tabela.size()))
+		for r in tabela:
+			h.update(_varint(int(r[0])))
+			h.update(_registro(r[1]))
+	return h.finish().hex_encode()
+
+
+
+static func ler_projeto(path: String) -> Dictionary:
+	var l := SqliteLeitor.new()
+	if not l.abrir(path):
+		return {"ok": false, "erro": l.erro}
+	if SqliteLeitor._be(l.dados, 68, 4) != APP_ID:
+		return {"ok": false, "erro": "O banco SQLite não está identificado como GeoPackage."}
+	var tabelas := {}
+	for reg in l.tabela(1):
+		var r: Array = reg[1]
+		if r.size() == 5 and r[0] == "table":
+			tabelas[str(r[1])] = int(r[3])
+	if l.erro != "":
+		return {"ok": false, "erro": l.erro}
+	if not tabelas.has("cesg_projeto"):
+		return {"ok": false, "erro": "Este GeoPackage contém camadas SIG, mas não contém um projeto completo do DimEsgoto. Use um .gpkg criado em Arquivos > Salva como."}
+	var regs := l.tabela(int(tabelas["cesg_projeto"]))
+	if l.erro != "":
+		return {"ok": false, "erro": l.erro}
+	if regs.size() != 1 or regs[0][1].size() != 6:
+		return {"ok": false, "erro": "A tabela de projeto do GeoPackage está incompleta ou inválida."}
+	var r: Array = regs[0][1]
+	if r[1] != "dimesgoto" or r[2] != 1 or not r[3] is String or not r[4] is String:
+		return {"ok": false, "erro": "Formato ou versão de projeto GeoPackage não suportado."}
+	var texto: String = r[3]
+	if texto.sha256_text() != r[4]:
+		return {"ok": false, "erro": "Os dados do projeto no GeoPackage estão corrompidos (verificação de integridade)."}
+	if not tabelas.has("pvs") or not tabelas.has("trechos"):
+		return {"ok": false, "erro": "O GeoPackage não contém as camadas de PVs e trechos do projeto."}
+	var pvs := l.tabela(int(tabelas["pvs"]))
+	var trechos := l.tabela(int(tabelas["trechos"]))
+	if l.erro != "":
+		return {"ok": false, "erro": l.erro}
+	if _hash_camadas(pvs, trechos) != r[5]:
+		return {"ok": false, "erro": "As camadas de PVs ou trechos foram modificadas fora do DimEsgoto. A edição externa não é sincronizada com o projeto interno; essas alterações foram preservadas no arquivo."}
+	return {"ok": true, "texto": texto, "tabelas": tabelas.keys()}
+
+
+
+static func motivo_impede_gravacao(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return ""
+	var r := ler_projeto(path)
+	if not r["ok"]:
+		return str(r["erro"]) + " Escolha outro nome em Salva como."
+	for tabela in r["tabelas"]:
+		if not tabela in ["gpkg_spatial_ref_sys", "gpkg_contents", "gpkg_geometry_columns", "pvs", "trechos", "cesg_projeto"]:
+			return "Este GeoPackage contém tabelas ou camadas adicionais (%s). Para preservá-las, salve o projeto com outro nome." % tabela
+	return ""
+
+
+
 static func epsg(crs: String) -> int:
 	var re := RegEx.create_from_string("(?i)EPSG\\s*[:=]?\\s*(\\d{4,6})")
 	var m := re.search(crs)
 	return int(m.get_string(1)) if m != null else -1
 
 
-func _montar_rede(proj: Dictionary, res: Dictionary) -> PackedByteArray:
+func _montar_rede(proj: Dictionary, res: Dictionary, projeto_json := "") -> PackedByteArray:
 	pages = [PackedByteArray()] # página 1 reservada para sqlite_master
 	var crs := str(proj.get("referencia", {}).get("crs", "")).strip_edges()
 	var srs := epsg(crs)
@@ -102,6 +171,8 @@ func _montar_rede(proj: Dictionary, res: Dictionary) -> PackedByteArray:
 		[2, ["trechos", "features", "trechos", "Trechos da rede - " + desc, agora, bb.position.x, bb.position.y, bb.end.x, bb.end.y, srs_id]],
 	]
 	var geomcols := [[1, ["pvs", "geom", "POINT", srs_id, 0, 0]], [2, ["trechos", "geom", "LINESTRING", srs_id, 0, 0]]]
+	if projeto_json != "":
+		contents.append([3, ["cesg_projeto", "attributes", "cesg_projeto", "Projeto completo do DimEsgoto; camadas SIG para consulta", agora, null, null, null, null, null]])
 
 	# ---------------- árvores
 	var master: Array = []
@@ -114,6 +185,10 @@ func _montar_rede(proj: Dictionary, res: Dictionary) -> PackedByteArray:
 	master.append(["index", "sqlite_autoindex_gpkg_geometry_columns_2", "gpkg_geometry_columns", _indice(geomcols, [0]), null])
 	master.append(["table", "pvs", "pvs", _arvore_tabela(_recs(pv_rows)), sql_pvs])
 	master.append(["table", "trechos", "trechos", _arvore_tabela(_recs(tr_rows)), sql_tr])
+	if projeto_json != "":
+		var sql_projeto := "CREATE TABLE cesg_projeto (fid INTEGER PRIMARY KEY, formato TEXT NOT NULL, versao INTEGER NOT NULL, dados TEXT NOT NULL, sha256 TEXT NOT NULL, camadas_sha256 TEXT NOT NULL)"
+		var dados_projeto := [[1, [null, "dimesgoto", 1, projeto_json, projeto_json.sha256_text(), _hash_camadas(pv_rows, tr_rows)]]]
+		master.append(["table", "cesg_projeto", "cesg_projeto", _arvore_tabela(_recs(dados_projeto)), sql_projeto])
 	var cels: Array = []
 	for k in master.size():
 		cels.append(_celula_tabela(k + 1, _registro(master[k])))

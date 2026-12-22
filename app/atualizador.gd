@@ -16,6 +16,8 @@ extends Node
 
 const REPO := "CESAM-LASANGE/Proj-Dimensionamento-Hidraulico"
 const API_RELEASES := "https://api.github.com/repos/%s/releases?per_page=30"
+# nome e formato do manifesto ficam os da 0.3.0-alpha.1 (DimEsgoto): as cópias já instaladas
+# procuram exatamente estes nomes nos releases; trocar deixaria essas cópias sem atualização
 const MANIFESTO := "dimesgoto-atualizacao.json"
 const ASSINATURA := MANIFESTO + ".sig"
 const FORMATO := "dimesgoto-atualizacao"
@@ -277,7 +279,7 @@ static func limpar_antigo(atual: String) -> int:
 # ------------------------------------------------------------------ rede
 
 func _cabecalhos() -> PackedStringArray:
-	return PackedStringArray(["User-Agent: DimEsgoto/%s (atualizador)" % versao_atual,
+	return PackedStringArray(["User-Agent: OpenEsg/%s (atualizador)" % versao_atual,
 		"Accept: application/vnd.github+json, application/octet-stream, */*"])
 
 

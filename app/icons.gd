@@ -56,6 +56,18 @@ static func desenhar(c: CanvasItem, id: String, sz: Vector2, col: Color) -> void
 				c.draw_line(a, b, azul, w)
 				var n := Vector2(-d.y, d.x)
 				c.draw_colored_polygon(PackedVector2Array([b, b - d * 3 * s + n * 2.5 * s, b - d * 3 * s - n * 2.5 * s]), azul)
+		"zoom_mais", "zoom_menos":
+			c.draw_arc(P.call(8, 8), 5.0 * s, 0, TAU, 20, azul, w * 1.4)
+			c.draw_line(P.call(11.5, 11.5), P.call(18, 18), azul, w * 1.5)
+			c.draw_line(P.call(5, 8), P.call(11, 8), azul, w)
+			if id == "zoom_mais": c.draw_line(P.call(8, 5), P.call(8, 11), azul, w)
+		"zoom_zero":
+			c.draw_rect(Rect2(P.call(3, 3), Vector2(14, 14) * s), col, false, w)
+			c.draw_line(P.call(7, 10), P.call(13, 10), azul, w * 1.3)
+			c.draw_line(P.call(10, 7), P.call(10, 13), azul, w * 1.3)
+		"zoom_anterior":
+			c.draw_arc(P.call(10, 10), 7.0 * s, -0.25 * PI, 1.55 * PI, 24, azul, w * 1.3)
+			c.draw_colored_polygon(PackedVector2Array([P.call(3, 4), P.call(3, 11), P.call(8, 7.5)]), azul)
 		"janela":
 			c.draw_dashed_line(P.call(3, 4), P.call(17, 4), col, w, 2 * s)
 			c.draw_dashed_line(P.call(17, 4), P.call(17, 16), col, w, 2 * s)
@@ -82,6 +94,26 @@ static func desenhar(c: CanvasItem, id: String, sz: Vector2, col: Color) -> void
 		"planilhas":
 			_grade(c, P, s, Rect2(2, 3, 16, 14), col, w)
 			c.draw_rect(Rect2(P.call(2, 3), Vector2(16, 3.5) * s), azul)
+		"ruas":
+
+			c.draw_rect(Rect2(P.call(2, 2), Vector2(16, 16) * s), col, false, w)
+			c.draw_polyline(PackedVector2Array([P.call(5, 9), P.call(5, 5), P.call(9, 5)]), col, w * 1.35)
+			c.draw_polyline(PackedVector2Array([P.call(11, 5), P.call(15, 5), P.call(15, 9)]), col, w * 1.35)
+			c.draw_polyline(PackedVector2Array([P.call(5, 11), P.call(5, 15), P.call(9, 15)]), col, w * 1.35)
+			c.draw_polyline(PackedVector2Array([P.call(11, 15), P.call(15, 15), P.call(15, 11)]), col, w * 1.35)
+		"curvas":
+
+			c.draw_rect(Rect2(P.call(2, 2), Vector2(16, 16) * s), col, false, w)
+			c.draw_polyline(PackedVector2Array([P.call(4, 7), P.call(6, 6), P.call(8, 7), P.call(10, 5), P.call(12, 5), P.call(14, 7), P.call(16, 6)]), col, w * 1.35)
+			c.draw_polyline(PackedVector2Array([P.call(4, 13), P.call(6, 14), P.call(8, 13), P.call(10, 11), P.call(12, 11), P.call(14, 13), P.call(16, 12)]), col, w * 1.35)
+		"pontos":
+
+			c.draw_rect(Rect2(P.call(2, 2), Vector2(16, 16) * s), col, false, w)
+			c.draw_line(P.call(4, 10), P.call(8, 10), col, w * 1.25)
+			c.draw_line(P.call(12, 10), P.call(16, 10), col, w * 1.25)
+			c.draw_line(P.call(10, 4), P.call(10, 8), col, w * 1.25)
+			c.draw_line(P.call(10, 12), P.call(10, 16), col, w * 1.25)
+			c.draw_rect(Rect2(P.call(8, 8), Vector2(4, 4) * s), col, false, w)
 		"calculo":
 			c.draw_colored_polygon(PackedVector2Array([P.call(5, 3), P.call(17, 10), P.call(5, 17)]), verde)
 		"apaga":
@@ -91,6 +123,13 @@ static func desenhar(c: CanvasItem, id: String, sz: Vector2, col: Color) -> void
 		"desmarca":
 			c.draw_rect(Rect2(P.call(2, 2), Vector2(10, 10) * s), verm, false, w)
 			c.draw_rect(Rect2(P.call(8, 8), Vector2(10, 10) * s), azul, false, w)
+		"seleciona":
+			c.draw_dashed_line(P.call(3, 4), P.call(17, 4), azul, w, 2 * s)
+			c.draw_dashed_line(P.call(17, 4), P.call(17, 16), azul, w, 2 * s)
+			c.draw_dashed_line(P.call(17, 16), P.call(3, 16), azul, w, 2 * s)
+			c.draw_dashed_line(P.call(3, 16), P.call(3, 4), azul, w, 2 * s)
+			for p in [Vector2(3, 4), Vector2(17, 4), Vector2(17, 16), Vector2(3, 16)]:
+				c.draw_rect(Rect2(P.call(p.x - 1, p.y - 1), Vector2(2, 2) * s), azul)
 		"desloca":
 			c.draw_line(P.call(3, 3), P.call(3, 17), verm, w)
 			c.draw_line(P.call(17, 3), P.call(17, 17), azul, w)
@@ -108,8 +147,16 @@ static func desenhar(c: CanvasItem, id: String, sz: Vector2, col: Color) -> void
 			c.draw_polyline(PackedVector2Array([P.call(4, 7), P.call(9, 9), P.call(13, 6), P.call(18, 5)]), Color(0.6, 0.1, 0.1), w)
 			c.draw_polyline(PackedVector2Array([P.call(4, 11), P.call(18, 9)]), azul, w)
 		"obs":
-			var f := ThemeDB.fallback_font
-			c.draw_string(f, P.call(1, 14), "OBS", HORIZONTAL_ALIGNMENT_LEFT, -1, int(9 * s), azul)
+
+			c.draw_colored_polygon(PackedVector2Array([P.call(4, 2), P.call(12, 2), P.call(16, 6), P.call(16, 17), P.call(4, 17)]), Color.WHITE)
+			c.draw_polyline(PackedVector2Array([P.call(4, 2), P.call(12, 2), P.call(16, 6), P.call(16, 17), P.call(4, 17), P.call(4, 2)]), azul, w)
+			c.draw_line(P.call(12, 2), P.call(12, 6), azul, w)
+			c.draw_line(P.call(12, 6), P.call(16, 6), azul, w)
+			c.draw_line(P.call(6, 7), P.call(10, 7), azul, w * 0.8)
+			c.draw_line(P.call(6, 10), P.call(10, 10), azul, w * 0.8)
+			c.draw_colored_polygon(PackedVector2Array([P.call(13, 10), P.call(19, 18), P.call(9, 18)]), Color(0.95, 0.62, 0.12))
+			c.draw_line(P.call(14, 12.5), P.call(14, 15), Color.WHITE, w * 1.2)
+			c.draw_circle(P.call(14, 16.5), 0.55 * s, Color.WHITE)
 
 
 static func _grade(c: CanvasItem, P: Callable, s: float, r: Rect2, col: Color, w: float) -> void:

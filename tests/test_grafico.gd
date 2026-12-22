@@ -257,8 +257,21 @@ func _t8() -> void:
 	p._right_press(p.w2s(Vector2(-40, 30)), false)
 	p._tracar_ate(p.w2s(Net.pos(alvo)), int(alvo["id"]))
 	await _frames()
+	# versão 1.1: janela "Converter terminal de limpeza"; afastada do nó para a captura ver só o símbolo
+	var d: AcceptDialog = null
+	for ch in m.get_children():
+		if ch is AcceptDialog and ch.visible and str(ch.title) == "Converter terminal de limpeza":
+			d = ch
+	if d != null:
+		d.position = Vector2i(int(m.size.x) - d.size.x - 20, 20)
+	await _frames()
 	var antes := _patch(c)
-	var ok: bool = m.escolher_tipo_tl("TP")
+	var ok := false
+	if d != null and not Rect2(d.position, d.size).has_point(c):
+		var op: OptionButton = d.find_children("*", "OptionButton", true, false)[0]
+		op.select(0)  # TIL de passagem
+		d.get_ok_button().pressed.emit()
+		ok = true
 	await _frames()
 	var depois := _patch(c)
 	var mudou := 0

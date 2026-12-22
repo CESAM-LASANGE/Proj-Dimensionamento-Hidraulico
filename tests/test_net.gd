@@ -81,7 +81,10 @@ func _verifica_queda(id: String, caso: String, espera_tq: bool) -> void:
 	T.check(id, bool(nr["tq"]) == espera_tq and (str(nr["tipo"]) == "TQ") == espera_tq,
 		"%s: tubo de queda %s (tipo adotado %s; degrau máximo 0,65 m)" % [caso, "sim" if bool(nr["tq"]) else "não", nr["tipo"]])
 	if espera_tq:
-		T.check(id, T.obs_de(m, "T3").contains("Tubo de queda"), "%s: observação registrada no trecho de saída" % caso)
+		# texto da versão 1.1: "Nó C classificado como …, com tubo de queda (desnível de 0,80 m)."
+		var o: String = T.obs_de(m, "T3").to_lower()
+		var desn := ("%.2f" % float(nr["queda"])).replace(".", ",")
+		T.check(id, o.contains("tubo de queda") and o.contains(desn), "%s: observação registrada no trecho de saída, com o desnível (%s m)" % [caso, desn])
 
 
 # ------------------------------------------------------------------ EVAL-104

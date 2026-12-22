@@ -13,10 +13,12 @@ func _initialize() -> void:
 	print("META|" + JSON.stringify(T.meta(m)))
 
 	# ---------------- EVAL-000: a rede de exemplo carrega com nós, trechos e resultados
+	# (desde a versão 1.1 o programa abre em branco; o Lib.novo_main carrega o exemplo pelo menu
+	# Cálculos › Carregar rede de exemplo, que dimensiona na hora — T10-01 confere a abertura)
 	T.check("EVAL-000", m.proj["nodes"].size() > 0, "rede de exemplo tem %d nós" % m.proj["nodes"].size())
 	T.check("EVAL-000", m.proj["trechos"].size() > 0, "rede de exemplo tem %d trechos" % m.proj["trechos"].size())
 	T.check("EVAL-000", m.resultados_validos and m.results["rows"].size() == m.proj["trechos"].size(),
-		"exemplo dimensionado na abertura (%d linhas de resultado)" % m.results.get("rows", {}).size())
+		"exemplo dimensionado ao carregar (%d linhas de resultado)" % m.results.get("rows", {}).size())
 
 	# ---------------- EVAL-002: snapshot
 	var snap := _snapshot(m)

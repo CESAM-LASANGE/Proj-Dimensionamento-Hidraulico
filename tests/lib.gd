@@ -83,11 +83,19 @@ func fim() -> int:
 
 # ------------------------------------------------------------------ app
 
-func novo_main(tree: SceneTree):
+## Desde a versão 1.1 do chefe (integrada na 1.2.0) o programa abre com projeto em branco.
+## Os evals foram escritos sobre a rede de exemplo aberta e dimensionada; por padrão ela é
+## carregada pelo mesmo caminho do usuário (Cálculos › Carregar rede de exemplo, ação "exemplo"),
+## antes de fixar o tamanho da planta — mesma ordem da abertura antiga. exemplo=false deixa o
+## projeto em branco da abertura (T10-01 confere esse estado).
+func novo_main(tree: SceneTree, exemplo := true):
 	var m = load("res://main.tscn").instantiate()
 	tree.root.add_child(m)
 	await tree.process_frame
 	await tree.process_frame
+	if exemplo:
+		m._do_action("exemplo")
+		await tree.process_frame
 	m.plan.size = Vector2(1200, 700)
 	return m
 

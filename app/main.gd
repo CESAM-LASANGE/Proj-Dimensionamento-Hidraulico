@@ -8,6 +8,7 @@ const Db = preload("res://db.gd")
 const Topo = preload("res://topo.gd")
 const Dxf = preload("res://dxf.gd")
 const Report = preload("res://report.gd")
+const Mapa = preload("res://mapa_tematico.gd")
 const PlanView = preload("res://plan_view.gd")
 const GridTable = preload("res://grid_table.gd")
 const Icons = preload("res://icons.gd")
@@ -16,10 +17,13 @@ const Registro = preload("res://registro.gd")
 const Cadastro = preload("res://cadastro.gd")
 const Geo = preload("res://geo.gd")
 const Gpkg = preload("res://gpkg.gd")
+const Vetor = preload("res://vetor.gd")
 const Atualizador = preload("res://atualizador.gd")
 
-const APP_NAME := "DimEsgoto"
-const VERSAO := "0.3.0-alpha.1"
+const APP_NAME := "OpenEsg"
+## SemVer (a atualização automática compara versões X.Y.Z). 1.1 = versão do engenheiro;
+## 1.2.0 = 1.1 integrada às fases 8 (onda A) e 9 do repositório.
+const VERSAO := "1.2.0"
 const CFG := "user://dimesgoto.cfg"
 const DB_PADRAO := "user://cesgcust.json"
 const PAGINA_RELEASES := "https://github.com/CESAM-LASANGE/Proj-Dimensionamento-Hidraulico/releases"
@@ -90,26 +94,41 @@ const SH_RES := [
 	{"t": "y/D\nini/fim", "k": "yd", "w": 52, "f": "f2"},
 	{"t": "V (m/s)\nini/fim", "k": "v", "w": 56, "f": "f2"},
 	{"t": "Arr.In (Pa)\nVc (m/s)", "k": "sv", "w": 70, "f": "f2"},
-	{"t": "n ou k\nini/fim", "k": "rug", "w": 60, "f": "f4"},
+	{"t": "k (mm)\nini/fim", "k": "rug", "w": 82, "f": "f4"},
 	{"t": "Larg.Vala\n(m)", "k": "larg", "w": 64, "f": "f2"},
 	{"t": "Escoramento", "k": "esc", "w": 120, "f": "s"},
 ]
 const SH_ORC := [
-	{"t": "Descrição", "k": "desc", "w": 380, "f": "s"},
-	{"t": "Quant.", "k": "q", "w": 100, "f": "f2"},
-	{"t": "Unidade", "k": "un", "w": 70, "f": "s", "align": HORIZONTAL_ALIGNMENT_CENTER},
-	{"t": "Custo (R$)\nUnitário", "k": "c1", "w": 120, "f": "f2"},
-	{"t": "Custo (R$)\nUnitário", "k": "c2", "w": 120, "f": "f2"},
-	{"t": "Custo (R$)\nTotal", "k": "total", "w": 130, "f": "f2"},
+	{"t": "Código SINAPI", "k": "codigo", "w": 100, "f": "s"},
+	{"t": "Descrição do item", "k": "desc", "w": 420, "f": "s"},
+	{"t": "Unidade", "k": "un", "w": 75, "f": "s", "align": HORIZONTAL_ALIGNMENT_CENTER},
+	{"t": "Quantidade", "k": "q", "w": 110, "f": "f2"},
+	{"t": "Custo unitário (R$)", "k": "unit", "w": 140, "f": "f2"},
+	{"t": "Custo total (R$)", "k": "total", "w": 150, "f": "f2"},
 ]
+const SH_ORC_RESUMO := [
+	{"t": "Etapa / grupo de serviços", "k": "desc", "w": 520, "f": "s"},
+	{"t": "Participação (%)", "k": "percentual", "w": 150, "f": "f2"},
+	{"t": "Custo total (R$)", "k": "total", "w": 170, "f": "f2"},
+]
+var obs_gravidade := OptionButton.new()
+var obs_busca := LineEdit.new()
+var obs_contagem := Label.new()
+var obs_cache := []
+
 const SH_OBS := [
-	{"t": "Trecho", "k": "trecho", "w": 90, "f": "s"},
+	{"t": "Gravidade", "k": "gravidade", "w": 118, "f": "s"},
+	{"t": "Coletor", "k": "coletor", "w": 88, "f": "s"},
+	{"t": "Trecho (duplo clique)", "k": "trecho", "w": 160, "f": "s"},
+	{"t": "Tipo", "k": "tipo", "w": 148, "f": "s"},
+	{"t": "Calculado", "k": "calculado", "w": 130, "f": "s"},
+	{"t": "Limite", "k": "limite", "w": 158, "f": "s"},
 	{"t": "Observações", "k": "obs", "w": 760, "f": "s"},
 ]
 ## Colunas que ficam fixas à esquerda ao rolar a planilha para a direita.
 const COLUNAS_FIXAS := {"res": 4, "trechos": 5, "dimens": 5, "quant": 5, "nos": 2}
 const SHEETS := [["trechos", "Plan. Trechos"], ["nos", "Plan. Nós"], ["dimens", "Plan. Dimens."], ["quant", "Plan. Quant."],
-	["res", "Resultados"], ["orc", "Orçamento"], ["obs", "Observações"]]
+	["res", "Resultados"], ["orc", "Orçamento detalhado"], ["orc_resumo", "Resumo do orçamento"], ["obs", "Observações"]]
 
 var proj: Dictionary
 var db: Dictionary
@@ -129,6 +148,36 @@ var bg_panel: PanelContainer
 var menu_of := {}
 var menus := {}
 var tool_btns := {}
+var toolbar_groups := {}
+var toolbar_scroll: ScrollContainer
+var workspace_split: HSplitContainer
+var layer_tree: Tree
+var layer_popup: PopupMenu
+var layer_remove_dialog: ConfirmationDialog
+var layer_rename_dialog: ConfirmationDialog
+var layer_rename_edit: LineEdit
+var layer_panel: Control
+var layer_filter: LineEdit
+var layer_empty_hint: Label
+var layer_props: AcceptDialog
+var layer_props_tabs: TabContainer
+var layer_dxf_display_button: Button
+var layer_color_edit: LineEdit
+var layer_color_picker: ColorPickerButton
+var layer_props_loading := false
+var layer_color_row: HBoxContainer
+var layer_width_row: HBoxContainer
+var layer_labels_row: HBoxContainer
+var layer_font_size_row: HBoxContainer
+var layer_font_row: HBoxContainer
+var layer_opacity_row: HBoxContainer
+var layer_opacity_edit: SpinBox
+var layer_width_edit: SpinBox
+var layer_labels_edit: CheckBox
+var layer_font_size_edit: SpinBox
+var layer_font_edit: OptionButton
+var layer_props_key := ""
+var layer_fonts: Dictionary = {}
 var plan
 var sheets: TabContainer
 var tables := {}
@@ -142,11 +191,9 @@ var file_cb: Callable
 var file_ext := ""
 var confirm_dialog: ConfirmationDialog
 var confirm_action := ""
+var close_dialog: ConfirmationDialog
 var apagar_dialog: ConfirmationDialog
 var apagar_pendente := {}
-## Pergunta do TL que passa a receber rede (SPEC-8.02): {de, ate}
-var tl_dialog: AcceptDialog
-var tl_pendente := {}
 ## Atualização automática (fase 9, app/atualizador.gd)
 var atualizador
 var atu_info := {}
@@ -173,9 +220,14 @@ var arg_aba := -1
 var arg_dialogo := ""
 ## Ensaio da atualização (só diagnóstico, só servidor local): --ensaio-atualizacao=http://127.0.0.1:porta/releases.json
 var arg_ensaio_atu := ""
+## Projeto aberto pela linha de comando (--abrir=arquivo; o instalador associa os .oesg a isso)
+var arg_projeto := ""
 
 
 func _ready() -> void:
+
+	get_tree().auto_accept_quit = false
+	_migrar_dados_usuario_legados()
 	registro = Registro.new()
 	registro.name = "Registro"
 	add_child(registro)
@@ -197,15 +249,11 @@ func _ready() -> void:
 	dlg = Dialogs.new(self)
 	_build_ui()
 	_apply_theme()
-	_set_projeto(Net.exemplo(Calc.default_params(), db), "")
-	executar_calculo(false)
-	_reiniciar_historico()
-	dirty = false
-	_update_title()
+	_novo()
 	_mostrar(arg_vista if arg_vista != "" else "tracado")
 	if arg_aba >= 0:
 		sheets.current_tab = clampi(arg_aba, 0, SHEETS.size() - 1)
-	set_status("Pronto. Rede de exemplo carregada — botão 2 numa área vazia inicia um coletor; F1 mostra os comandos.")
+	set_status("Pronto. Projeto em branco. Abra ou crie um projeto, ou inicie o traçado com o botão 2; F1 mostra os comandos.")
 	await get_tree().process_frame
 	plan.ajuste_maximo()
 	plan.hist.clear()
@@ -223,11 +271,72 @@ func _ready() -> void:
 	if arg_ensaio_atu != "":
 		_ensaio_atualizacao()
 		return
+	if arg_projeto != "":
+		_load_from(arg_projeto)
 	if deve_verificar_ao_abrir():
 		await get_tree().create_timer(3.0).timeout
 		verificar_atualizacao(false)
 
 
+
+func _migrar_dados_usuario_legados() -> void:
+	var destino := OS.get_user_data_dir().simplify_path()
+	if destino.get_file() != APP_NAME:
+		return
+	var marcador := destino.path_join(".migrado-de-DimEsgoto-para-OpenEsg")
+	if FileAccess.file_exists(marcador):
+		return
+	var origens: Array[String] = []
+	var pasta_irma := destino.get_base_dir().path_join("DimEsgoto").simplify_path()
+	var raiz_dados := OS.get_data_dir().simplify_path()
+	var pastas_godot := ["Godot", "godot"]
+	for pasta_godot in pastas_godot:
+		origens.append(raiz_dados.path_join(pasta_godot).path_join("app_userdata").path_join("DimEsgoto").simplify_path())
+	if not origens.has(pasta_irma):
+		origens.append(pasta_irma)
+	origens = origens.filter(func (origem: String) -> bool:
+		return origem != destino and DirAccess.dir_exists_absolute(origem))
+	if origens.is_empty():
+		return
+	var sucesso := true
+	for origem in origens:
+		if not _copiar_pasta_legada(origem, destino):
+			sucesso = false
+	if sucesso:
+		var f := FileAccess.open(marcador, FileAccess.WRITE)
+		if f != null:
+			f.store_string("Migrated legacy user data without replacing existing files.\n")
+			f.close()
+	else:
+		printerr("OpenEsg: migration from DimEsgoto could not be completed.")
+
+
+func _copiar_pasta_legada(origem: String, destino: String) -> bool:
+	if not DirAccess.dir_exists_absolute(destino) and DirAccess.make_dir_recursive_absolute(destino) != OK:
+		return false
+	var dir := DirAccess.open(origem)
+	if dir == null:
+		return false
+	var sucesso := true
+	for arquivo in dir.get_files():
+		var de := origem.path_join(arquivo)
+		var para := destino.path_join(arquivo)
+		if not FileAccess.file_exists(para) and DirAccess.copy_absolute(de, para) != OK:
+			sucesso = false
+	var logs_origem := origem.path_join("logs")
+	var logs_destino := destino.path_join("logs")
+	if DirAccess.dir_exists_absolute(logs_origem):
+		if not DirAccess.dir_exists_absolute(logs_destino) and DirAccess.make_dir_recursive_absolute(logs_destino) != OK:
+			return false
+		var logs := DirAccess.open(logs_origem)
+		if logs == null:
+			return false
+		for arquivo_log in logs.get_files():
+			var de_log := logs_origem.path_join(arquivo_log)
+			var para_log := logs_destino.path_join(arquivo_log)
+			if not FileAccess.file_exists(para_log) and DirAccess.copy_absolute(de_log, para_log) != OK:
+				sucesso = false
+	return sucesso
 ## Só para diagnóstico (--simular-erro): provoca um erro de script de propósito.
 func _simular_erro() -> void:
 	registro.acao("Diagnóstico: simulando um erro de script")
@@ -260,8 +369,9 @@ func _abrir_dialogo_teste(qual: String) -> void:
 		"registro":
 			dlg.abrir_registro()
 		"atualizacao":
-			_oferecer_atualizacao({"versao": "0.3.0-alpha.2", "teste": true, "item": {"tamanho": 34735620},
-				"notas": "## Novidades\n- Materiais sem marca: PVC, PVC corrugado e ferro fundido, com a tabela de diâmetros de cada um.\n- Numeração dos trechos no formato coletor/ordem (1/1, 1/2, 2/1…).\n- Redesenhar (Ctrl+R) limpa o rastro do cálculo de cota."})
+			# janela de exemplo (capturas de tela): versão e notas fictícias
+			_oferecer_atualizacao({"versao": "1.2.1", "teste": true, "item": {"tamanho": 34735620},
+				"notas": "## Novidades\n- Exemplo de notas da versão.\n- Cada item aparece como uma linha da lista."})
 
 
 # ------------------------------------------------------------------ captura de tela (testes)
@@ -282,6 +392,8 @@ func _parse_args() -> void:
 				arg_vista = "planilhas"
 		elif a.begins_with("--dialogo="):
 			arg_dialogo = a.substr(10)
+		elif a.begins_with("--abrir="):
+			arg_projeto = a.substr(8)
 		elif a == "--simular-erro":
 			arg_simular_erro = true
 		elif a.begins_with("--ensaio-atualizacao=") and a.substr(21).begins_with("http://127.0.0.1:"):
@@ -338,9 +450,17 @@ func set_status(s: String) -> void:
 		status_label.text = s
 
 
+func _mensagem_arquivo(titulo: String, caminho: String, sucesso: String, falha: String, ok: bool, detalhe := "") -> void:
+	var texto := sucesso if ok else falha
+	texto += "\nArquivo: %s" % caminho
+	if detalhe != "":
+		texto += "\n%s" % detalhe
+	dlg.mensagem(titulo, texto)
+
+
 func _update_title() -> void:
 	var nome := current_path.get_file() if current_path != "" else str(proj.get("info", {}).get("projeto", "Sem título"))
-	get_window().title = "%s - Cálculo de Redes de Esgotos - %s%s" % [APP_NAME, nome, " *" if dirty else ""]
+	get_window().title = "%s - Dimensionamento de Coletores de Esgoto - %s%s" % [APP_NAME, nome, " *" if dirty else ""]
 
 
 func marcar_alterado(acao := "dados") -> void:
@@ -363,6 +483,7 @@ func on_changed(kind: String) -> void:
 	_registrar(kind)
 	_update_title()
 	plan.redesenhar()
+	Callable(self, "_refresh_layer_tree").call_deferred()
 	if view == "planilhas":
 		_refresh_sheet(sheets.current_tab)
 	_atualizar_menus()
@@ -374,7 +495,7 @@ func on_marcados() -> void:
 	var n: int = plan.marked.size()
 	var nn: int = plan.sel_nos.size()
 	if n > 0 or nn > 0:
-		set_status("%d trecho(s) e %d nó(s) selecionado(s). Del apaga; Trechos › Divide / Desloca / Perfil usam os trechos." % [n, nn])
+		set_status("%d trecho(s) e %d nó(s) selecionado(s). Del apaga; os botões Deslocar, Dividir e Perfil da barra de ferramentas usam os trechos marcados." % [n, nn])
 
 
 # ------------------------------------------------------------------ atualização automática (fase 9)
@@ -508,36 +629,6 @@ func _progresso_atualizacao() -> void:
 		set_status("Baixando a versão %s… %s MB" % [atu_info.get("versao", ""), fmt(p.x / 1048576.0, 1)])
 
 
-## Ligação de um trecho num TL de início de rede: pergunta o novo tipo do nó (PV, PI ou
-## TIL de passagem). A ligação só é feita depois da escolha; Cancelar mantém o traçado.
-func perguntar_tipo_tl(de: int, ate: int) -> void:
-	tl_pendente = {"de": de, "ate": ate}
-	var nome := Net.nome_no(proj, ate)
-	tl_dialog.dialog_text = "O TL %s é início de rede e vai passar a receber este trecho.\n\nTransformar o TL %s em:" % [nome, nome]
-	registro.acao("Pergunta: tipo do TL %s que recebe rede" % nome)
-	set_status("Escolha o novo tipo do TL %s: PV, PI ou TIL de passagem." % nome)
-	tl_dialog.popup_centered()
-
-
-func escolher_tipo_tl(tipo: String) -> bool:
-	var pend := tl_pendente
-	tl_pendente = {}
-	if tl_dialog.visible:
-		tl_dialog.hide()
-	if pend.is_empty() or plan.trace_from != int(pend["de"]):
-		return false
-	return plan.concluir_ligacao(int(pend["ate"]), tipo)
-
-
-func cancelar_tipo_tl() -> void:
-	if tl_pendente.is_empty():
-		return
-	tl_pendente = {}
-	if tl_dialog.visible:
-		tl_dialog.hide()
-	set_status("Ligação cancelada: o TL continua como estava. O traçado continua; botão 2 finaliza.")
-
-
 ## Alerta ao usuário (janela) para regras da rede que impedem a ação.
 func alertar(titulo: String, texto: String) -> void:
 	ultimo_alerta = texto
@@ -547,6 +638,8 @@ func alertar(titulo: String, texto: String) -> void:
 
 
 func _atualizar_stale() -> void:
+	if plan != null and plan.tema != "":
+		plan.atualizar_tema()
 	if stale_label == null:
 		return
 	if resultados_validos and not resultados_atuais:
@@ -577,7 +670,13 @@ func _foto() -> Dictionary:
 			continue
 		var v = proj[k]
 		p[k] = v.duplicate(true) if (v is Dictionary or v is Array) else v
-	return {"p": p, "topo": proj.get("topo", {}), "res": results, "rv": resultados_validos, "ra": resultados_atuais}
+	return {
+		"p": p,
+		"topo": proj.get("topo", {}).duplicate(true),
+		"res": results.duplicate(true),
+		"rv": resultados_validos,
+		"ra": resultados_atuais,
+	}
 
 
 func _reiniciar_historico() -> void:
@@ -594,7 +693,7 @@ func _registrar(acao: String) -> void:
 	if _estado.is_empty():
 		_estado = novo
 		return
-	if novo["p"] == _estado["p"] and is_same(novo["topo"], _estado["topo"]) and is_same(novo["res"], _estado["res"]):
+	if novo["p"] == _estado["p"] and novo["topo"] == _estado["topo"] and novo["res"] == _estado["res"]:
 		_estado = novo
 		return
 	_estado["acao"] = acao
@@ -606,8 +705,14 @@ func _registrar(acao: String) -> void:
 
 
 func _dialogo_aberto() -> bool:
-	for ch in get_children():
-		if ch is AcceptDialog and ch.visible:
+	return _tem_janela_visivel(self)
+
+
+func _tem_janela_visivel(no: Node) -> bool:
+	for filho in no.get_children():
+		if filho is Window and filho.visible and filho.exclusive:
+			return true
+		if _tem_janela_visivel(filho):
 			return true
 	return false
 
@@ -646,17 +751,25 @@ func refazer() -> void:
 
 func _restaurar(f: Dictionary) -> void:
 	var topo_antigo = proj.get("topo", {})
+	var mde_antigo = proj.get("mde", {})
+	var dxf_atual = proj.get("dxf_exportacao")
 	var p: Dictionary = f["p"].duplicate(true)
-	p["topo"] = f["topo"]
+	if dxf_atual is Dictionary: p["dxf_exportacao"] = dxf_atual.duplicate(true)
+	else: p.erase("dxf_exportacao")
+	p["topo"] = f["topo"].duplicate(true)
 	proj = p
-	if not is_same(topo_antigo, f["topo"]):
+	if topo_antigo != f["topo"]:
 		topo.from_dict(proj["topo"])
-	results = f["res"]
+		_carregar_mde_projeto()
+	elif mde_antigo != proj.get("mde", {}):
+		_carregar_mde_projeto()
+	results = f["res"].duplicate(true)
 	resultados_validos = bool(f["rv"])
 	resultados_atuais = bool(f["ra"])
-	_estado = f
+	_estado = f.duplicate(true)
 	_estado.erase("acao")
 	plan.limpar_selecao()
+	plan.trechos_destaque.clear()
 	plan.rastro = {}
 	plan.set_imagem(str(proj.get("imagem", "")))
 	dirty = true
@@ -669,22 +782,41 @@ func _restaurar(f: Dictionary) -> void:
 
 
 func _shortcut_input(ev: InputEvent) -> void:
-	if ev is InputEventKey and ev.pressed and not ev.echo and ev.is_command_or_control_pressed() \
-			and ev.shift_pressed and ev.keycode == KEY_Z:
-		refazer()
-		get_viewport().set_input_as_handled()
+	if not (ev is InputEventKey and ev.pressed and not ev.echo):
+		return
+	var foco := get_viewport().gui_get_focus_owner()
+	if foco is LineEdit or foco is TextEdit or _dialogo_aberto():
+		return
+	if ev.is_command_or_control_pressed():
+		if ev.keycode == KEY_Z:
+			if ev.shift_pressed:
+				refazer()
+			else:
+				desfazer()
+			get_viewport().set_input_as_handled()
+			return
+		if ev.keycode == KEY_Y:
+			refazer()
+			get_viewport().set_input_as_handled()
+			return
+		var zoom_atalhos := {KEY_I: 30, KEY_O: 31, KEY_0: 32, KEY_U: 33, KEY_J: 34, KEY_P: 35, KEY_A: 36, KEY_R: 37}
+		if zoom_atalhos.has(ev.keycode):
+			if view == "tracado":
+				_on_menu(int(zoom_atalhos[ev.keycode]))
+			get_viewport().set_input_as_handled()
 
 
 # ------------------------------------------------------------------ configuração
 
 func _default_opts() -> Dictionary:
 	return {
+		"painel_camadas": true, "largura_painel_camadas": 230, "barras_ferramentas": {"121": true, "122": true, "123": true, "125": true},
 		"orto": false, "osnap": true,
 		"mostra_grid": true, "mostra_imagem": true, "rotulo_no": true, "rotulo_trecho": true, "rotulo_resultado": true, "espessura": 2,
 		"topo_desenho": 0, "topo_texto": false, "topo_legenda": true, "topo_leg_int": 5.0,
 		"cor_principal": "ee7340", "cor_secundaria": "f5cf4c", "ruas_desenho": true, "cor_ruas": "339eb8",
 		"pontos_desenho": true, "pontos_valor": true, "cor_pontos": "2673bf",
-		"exp_rede": true, "exp_ruas": true, "exp_topo": true, "exp_malha": true, "exp_margem": true, "exp_pontos": true, "exp_escala": 1000.0,
+		"exp_rede": true, "exp_ruas": true, "exp_topo": true, "exp_malha": true, "exp_margem": true, "exp_pontos": true, "exp_escala": 1000.0, "dxf_ultima_pasta": "",
 		"cota_modo": "int", "raio": 100.0, "precisao": 3, "rastro": true, "raio_pontos": 100.0,
 		"grava_res": true, "prefixo": "CESG", "res_num": 0, "data_dir": "", "db_path": "", "classico": false, "recentes": [],
 		"verificar_atualizacoes": true,
@@ -749,7 +881,15 @@ func _build_ui() -> void:
 	var stack := Control.new()
 	stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stack.clip_contents = true
-	v.add_child(stack)
+	workspace_split = HSplitContainer.new()
+	workspace_split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	workspace_split.split_offset = clampi(int(opts.get("largura_painel_camadas", 230)), 190, 600)
+	workspace_split.dragged.connect(_on_workspace_split_dragged)
+	v.add_child(workspace_split)
+	layer_panel = _build_layer_panel()
+	layer_panel.visible = bool(opts.get("painel_camadas", true))
+	workspace_split.add_child(layer_panel)
+	workspace_split.add_child(stack)
 	plan = PlanView.new()
 	plan.main = self
 	plan.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -765,7 +905,7 @@ func _build_ui() -> void:
 	sheets.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sheets.tabs_position = TabContainer.POSITION_BOTTOM
 	sheets_box.add_child(sheets)
-	var specs := {"trechos": SH_TRECHOS, "nos": SH_NOS, "dimens": SH_DIMENS, "quant": SH_QUANT, "res": SH_RES, "orc": SH_ORC, "obs": SH_OBS}
+	var specs := {"trechos": SH_TRECHOS, "nos": SH_NOS, "dimens": SH_DIMENS, "quant": SH_QUANT, "res": SH_RES, "orc": SH_ORC, "obs": SH_OBS, "orc_resumo": SH_ORC_RESUMO}
 	for sh in SHEETS:
 		var gt := GridTable.new()
 		gt.name = str(sh[0])
@@ -773,14 +913,27 @@ func _build_ui() -> void:
 		gt.choices_fn = Callable(self, "_choices")
 		var key: String = sh[0]
 		gt.set_congeladas(int(COLUNAS_FIXAS.get(key, 0)))
-		gt.cells_changed.connect(func(ch): _on_sheet_cells(key, ch))
-		if key in ["res", "obs"]:
+
+
+		gt.cells_changed.connect(func (ch): Callable(self, "_on_sheet_cells").call_deferred(key, ch))
+		if key == "obs":
+			gt.row_activated.connect(_on_observation_row_activated)
+		if key in ["res", "obs", "orc"]:
 			gt.tint_readonly = false
-		sheets.add_child(gt)
+		if key == "obs":
+			var painel := VBoxContainer.new()
+			painel.name = "Observacoes"
+			sheets.add_child(painel)
+			painel.add_child(_barra_obs())
+			gt.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			painel.add_child(gt)
+		else:
+			sheets.add_child(gt)
 		sheets.set_tab_title(sheets.get_tab_count() - 1, str(sh[1]))
 		tables[key] = gt
-	sheets.tab_changed.connect(func(i): _refresh_sheet(i))
+	sheets.tab_changed.connect(_on_sheet_tab_changed)
 	v.add_child(_build_statusbar())
+	_build_layer_properties()
 
 	file_dialog = FileDialog.new()
 	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
@@ -798,6 +951,18 @@ func _build_ui() -> void:
 	confirm_dialog.confirmed.connect(func(): _do_action(confirm_action))
 	add_child(confirm_dialog)
 
+	close_dialog = ConfirmationDialog.new()
+	close_dialog.title = "Fechar o OpenEsg"
+	close_dialog.dialog_text = "Deseja salvar o traçado antes de fechar?"
+	close_dialog.ok_button_text = "Salvar"
+	close_dialog.cancel_button_text = "Cancelar"
+	close_dialog.add_button("Sair sem salvar", false, "sem_salvar")
+	close_dialog.confirmed.connect(_salvar_e_fechar)
+	close_dialog.custom_action.connect(func (acao: String):
+		if acao == "sem_salvar":
+			_finalizar_fechamento())
+	add_child(close_dialog)
+
 	apagar_dialog = ConfirmationDialog.new()
 	apagar_dialog.title = "Apagar"
 	apagar_dialog.ok_button_text = "Apagar"
@@ -810,17 +975,6 @@ func _build_ui() -> void:
 		apagar_pendente = {}
 		set_status("Nada foi apagado."))
 	add_child(apagar_dialog)
-	tl_dialog = AcceptDialog.new()
-	tl_dialog.name = "PerguntaTipoTL"
-	tl_dialog.title = "TL passa a receber rede"
-	tl_dialog.ok_button_text = str(Net.OPCOES_TL[0][1])
-	for o in Net.OPCOES_TL.slice(1):
-		tl_dialog.add_button(str(o[1]), false, str(o[0]))
-	tl_dialog.add_cancel_button("Cancelar")
-	tl_dialog.confirmed.connect(func(): escolher_tipo_tl(str(Net.OPCOES_TL[0][0])))
-	tl_dialog.custom_action.connect(func(acao): escolher_tipo_tl(str(acao)))
-	tl_dialog.canceled.connect(cancelar_tipo_tl)
-	add_child(tl_dialog)
 	atu_pergunta = ConfirmationDialog.new()
 	atu_pergunta.name = "PerguntaAtualizacao"
 	atu_pergunta.title = "Nova versão disponível"
@@ -879,96 +1033,900 @@ func _preencher_menu(pm: PopupMenu, itens: Array) -> void:
 func _build_menu() -> Control:
 	var mb := MenuBar.new()
 	mb.flat = true
-	_menu(mb, "Arquivos", [
-		["Novo…", 0, KEY_MASK_CTRL | KEY_N], ["Novo com imagem…", 1], ["Lê…", 2],
-		["Lê DXF de topografia…", 3], ["Lê DXF de ruas…", 4], ["Lê DXF de pontos cotados…", 5], ["Importa rede de DXF…", 98], ["Remove a base topográfica", 6],
-		["sub", "Cadastro e SIG", [["Importa ligações (CSV)…", 90], ["Exporta relatório de ligações (CSV)…", 91], [],
-			["Importa bacias (GeoJSON)…", 92], ["Balanço de contribuições…", 97], [],
-			["Importa interferências (GeoJSON)…", 93], ["Exporta interferências (GeoJSON)…", 94], [],
-			["Exporta rede (GeoJSON)…", 95], ["Importa rede (GeoJSON)…", 96], ["Exporta rede (GeoPackage)…", 99]]], [],
-		["Salva", 7, KEY_F2], ["Salva como…", 8], ["Exporta planta para DXF…", 9], ["Exporta traçado para DXF (sem resultados)…", 29], ["Exporta planilha…", 10], ["Exporta todas as planilhas (XLSX)…", 18],
-		["Exporta memorial de cálculo (TXT/PDF)…", 11], [],
-		["Imprimir", 12], ["Visualizar impressão de planilha", 13], [],
-		["sub", "Parâmetros", [["Diretório de dados…", 14], ["Banco de itens de custo…", 15], ["Usar banco padrão", 17]]],
-		["Propriedades do projeto…", 16], ["sub", "Arquivos recentes", []], [], ["Fim", 19, KEY_MASK_CTRL | KEY_Q]])
-	_menu(mb, "Editar", [["Desfazer", 80, KEY_MASK_CTRL | KEY_Z], ["Refazer", 81, KEY_MASK_CTRL | KEY_Y]])
-	_menu(mb, "Opções", [
-		["Área de trabalho…", 20], ["Traçado da rede", 21, KEY_MASK_CTRL | KEY_L], ["Exibição de DXF's", 22, KEY_MASK_CTRL | KEY_X],
-		["Cálculo automático de cotas", 23, KEY_MASK_CTRL | KEY_S], [],
-		["sub", "Resultados", [["chk", "Grava arquivo", 24], ["Prefixo p/ o arquivo…", 25]]], [],
-		["Localizar", 26, KEY_F5], ["Localizar próxima", 27, KEY_F3], [],
-		["chk", "Orto (só horizontal / vertical)", 38, KEY_F9], ["chk", "Osnap (magnetismo)", 39, KEY_F10], [],
-		["chk", "Visual clássico", 28]])
-	_menu(mb, "Visualizar", [
-		["Zoom in (1,25)", 30, KEY_MASK_CTRL | KEY_I], ["Zoom out (0,80)", 31, KEY_MASK_CTRL | KEY_O], [],
-		["Sem zoom", 32, KEY_MASK_CTRL | KEY_0], ["Último zoom", 33, KEY_MASK_CTRL | KEY_U], ["Janela", 34, KEY_MASK_CTRL | KEY_J],
-		["Pan", 35, KEY_MASK_CTRL | KEY_P], [], ["Ajuste máximo", 36, KEY_MASK_CTRL | KEY_A], ["Redesenha", 37, KEY_MASK_CTRL | KEY_R]])
-	_menu(mb, "Acionar", [
-		["Traçado", 40, KEY_MASK_CTRL | KEY_T], ["Planilhas", 41, KEY_MASK_CTRL | KEY_E], ["Dimensionamento", 42, KEY_MASK_CTRL | KEY_D], [],
-		["Planilha de observações", 43], [],
-		["Fixar coordenadas e cotas", 44, KEY_F6], ["Fixar cota do pto mais próx.", 45, KEY_F7],
-		["Interpolação de cotas nas curvas de nível", 46, KEY_F8], [], ["Recalcular cotas", 47], [], ["Carregar rede de exemplo", 48]])
-	_menu(mb, "Trechos", [
-		["Apaga seleção", 50, KEY_DELETE], ["Desfaz seleção", 51], ["Seleciona tudo", 55], ["Desloca trecho", 52], ["Divide trecho", 53], [], ["Perfil", 54]])
-	_menu(mb, "Banco de dados", [["Itens de custo, materiais e tubos…", 60]])
-	_menu(mb, "Ajuda", [["Conteúdo", 70, KEY_F1], ["Como usar?", 71], ["Créditos", 72], [], ["Registro de erros…", 73], [],
+	_menu(mb, "Arquivo", [["Novo projeto", 0, KEY_MASK_CTRL | KEY_N], ["Novo projeto com imagem...", 1], ["Abrir projeto...", 2], ["sub", "Projetos recentes", []], [], ["Salvar projeto", 7, KEY_F2], ["Salvar projeto como...", 8], ["Propriedades do projeto...", 16], [], ["Pasta de dados...", 14], [], ["Fechar projeto", 19, KEY_MASK_CTRL | KEY_Q]])
+	_menu(mb, "Exibir", [["sub", "Mapa temático", Mapa.menu()], ["sub", "Ajustes da visualização", [["Configurar área de trabalho...", 20], ["Estilo do traçado da rede...", 21, KEY_MASK_CTRL | KEY_L], ["Exibição", 22, KEY_MASK_CTRL | KEY_X], ["chk", "Visual clássico", 28]]], ["sub", "Navegação", [["Zoom padrão", 32, KEY_MASK_CTRL | KEY_0], ["Voltar ao zoom anterior", 33, KEY_MASK_CTRL | KEY_U], ["Redesenhar visualização", 37, KEY_MASK_CTRL | KEY_R]]], ["Localizar elemento", 26, KEY_F5], ["Localizar próximo elemento", 27, KEY_F3], [], ["chk", "Orto (horizontal/vertical)", 38, KEY_F9], ["chk", "Osnap (captura magnética)", 39, KEY_F10], [], ["chk", "Painel de camadas", 120], ["sub", "Barras de ferramentas", [["chk", "Visualização", 123], ["chk", "Edição", 122], ["chk", "Arquivo", 121], ["chk", "Acesso rápido", 125]]]])
+	_menu(mb, "Camadas", [["sub", "Adicionar camada", [["Arruamento e quadras (DXF, GPKG, SHP)...", 4], ["Curvas de nível (DXF, GPKG, SHP)...", 3], ["Pontos cotados (DXF, GPKG, SHP)...", 5], ["Outras - somente consulta (DXF, GPKG, SHP)...", 131], ["MDE do terreno dos PVs (GeoTIFF)...", 132], ["Interferências (GeoJSON)...", 93], ["Bacias contribuintes (GeoJSON)...", 92]]], ["sub", "Visibilidade das camadas", [["Mostrar todas", 133], ["Ocultar todas", 134]]], ["Remover camadas topográficas e MDE", 6]])
+	menus["Camadas"].add_item("Restaurar ordem original", 137)
+	_menu(mb, "Rede", [["Verificar rede...", 145],
+		["sub", "Editar seleção", [["Propriedades em lote...", 146], ["Unir dois trechos...", 147], ["Inverter sentido...", 148], ["Alinhar nós...", 149]]], ["Voltar ao traçado da rede", 40, KEY_MASK_CTRL | KEY_T], ["Importar rede (GeoJSON)...", 96], ["Importar rede (DXF)...", 98], [], ["Importar ligações (CSV)...", 90]])
+	_menu(mb, "Cálculos", [["sub", "Cotas do terreno", [["Configurar interpolação de CT...", 23, KEY_MASK_CTRL | KEY_S], ["Fixar coordenadas e cotas", 44, KEY_F6], ["Fixar cota do ponto mais próximo", 45, KEY_F7], ["Interpolar cotas nas curvas de nível", 46, KEY_F8], ["Recalcular cotas", 47]]], ["sub", "Dimensionamento e resultados", [["Dimensionar rede...", 42, KEY_MASK_CTRL | KEY_D], ["Planilhas", 41, KEY_MASK_CTRL | KEY_E], ["Planilha de observações", 43], ["Resumo executivo...", 150], ["sub", "Arquivo .RES", [["chk", "Gerar arquivo de resultados (.RES)", 24], ["Prefixo dos arquivos .RES...", 25]]]]]])
+	_menu(mb, "Saídas", [["Comparar padrões gráficos...", 151], [], ["Exportar planta para DXF...", 9], ["sub", "Planilhas", [["Exportar planilha", 10], ["Exportar todas as planilhas (XLSX)...", 18]]], ["sub", "Relatórios", [["Balanço de contribuições", 97], ["Exportar memorial (TXT/PDF)...", 11], ["Exportar relatório de ligações (CSV)...", 91]]], ["sub", "Dados geográficos", [["Exportar rede para GeoJSON...", 95], ["Exportar rede para GeoPackage...", 99], ["Exportar interferências para GeoJSON...", 94]]], [], ["Imprimir", 12], ["Visualizar impressão", 13]])
+	_menu(mb, "Banco de dados", [["Abrir cadastro de materiais, tubos, PVs e demais itens...", 60], [], ["Selecionar arquivo do banco...", 15], ["Usar banco de dados padrão", 17]])
+	_menu(mb, "Ajuda", [["Conteúdo", 70, KEY_F1], ["Como usar?", 71], ["Créditos", 72], [], ["Registro de erros.", 73], [],
 		["Verificar atualizações…", 74], ["chk", "Verificar atualizações ao abrir", 75]])
 	menus["Ajuda"].set_item_checked(menus["Ajuda"].get_item_index(75), bool(opts.get("verificar_atualizacoes", true)))
-	var pm: PopupMenu = menus["Opções"]
+
+	menus["Projeto"] = menus["Arquivo"]
+	menus["Camada"] = menus["Camadas"]
+	menus["Resultados"] = menus["Arquivo .RES"]
+
+	menus["Opções"] = menus["Exibir"]
+	var temas: PopupMenu = menus["Mapa temático"]
+	for idx in temas.item_count:
+		temas.set_item_as_radio_checkable(idx, true)
+	temas.set_item_checked(0, true)
+	var pm: PopupMenu = menus["Exibir"]
 	var sub: PopupMenu = menus["Resultados"]
 	sub.set_item_checked(sub.get_item_index(24), bool(opts.get("grava_res", true)))
-	pm.set_item_checked(pm.get_item_index(28), classic)
+	var menu_visualizacao: PopupMenu = menu_of[28]
+	menu_visualizacao.set_item_checked(menu_visualizacao.get_item_index(28), classic)
+	pm.set_item_checked(pm.get_item_index(120), bool(opts.get("painel_camadas", true)))
+	var tbm: PopupMenu = menus["Barras de ferramentas"]
+	for id in [121, 122, 123, 125]:
+		var enabled := bool(opts.get("barras_ferramentas", {}).get(str(id), true))
+		tbm.set_item_checked(tbm.get_item_index(id), enabled)
 	_atualizar_recentes()
 	var wrap := MarginContainer.new()
 	wrap.add_theme_constant_override("margin_left", 4)
 	wrap.add_child(mb)
 	return wrap
 
-
 func _build_toolbar() -> Control:
 	var m := MarginContainer.new()
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for side in ["left", "right"]:
 		m.add_theme_constant_override("margin_" + side, 6)
 	m.add_theme_constant_override("margin_top", 2)
 	m.add_theme_constant_override("margin_bottom", 4)
+	toolbar_scroll = ScrollContainer.new()
+	toolbar_scroll.name = "BarraFerramentasRolavel"
+	toolbar_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toolbar_scroll.custom_minimum_size = Vector2(0, 38)
+	toolbar_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	toolbar_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	m.add_child(toolbar_scroll)
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 2)
-	m.add_child(h)
-	var itens := [
-		["novo", 0, "Arquivo novo (Ctrl+N)"], ["abre", 2, "Abre projeto"], ["salva", 7, "Salva (F2)"], [],
-		["desfazer", 80, "Desfazer (Ctrl+Z)"], ["refazer", 81, "Refazer (Ctrl+Y ou Ctrl+Shift+Z)"], [],
-		["dxf", 9, "Exporta planta para DXF"], ["exp_planilha", 10, "Exporta planilha (CSV/HTML)"], [],
-		["imprime", 12, "Imprime (abre a planta ou a planilha para impressão)"], ["visualiza", 13, "Visualiza impressão de planilha"], [],
-		["zoom_max", 36, "Ajuste máximo (Ctrl+A)"], ["janela", 34, "Zoom janela (Ctrl+J)"], ["redesenha", 37, "Redesenha (Ctrl+R)"], ["pan", 35, "Pan (Ctrl+P)"], [],
-		["tracado", 40, "Traçado (Ctrl+T)"], ["planilhas", 41, "Planilhas (Ctrl+E)"], ["calculo", 42, "Cálculos / dimensionamento (Ctrl+D)"], [],
-		["apaga", 50, "Apaga a seleção (Del)"], ["desmarca", 51, "Desfaz a seleção (Esc)"], ["desloca", 52, "Desloca trecho"], ["divide", 53, "Divide trecho"], [],
-		["perfil", 54, "Perfil dos trechos marcados"], ["obs", 43, "Planilha de observações"],
-	]
-	for it in itens:
-		if it.is_empty():
-			var s := VSeparator.new()
-			s.custom_minimum_size = Vector2(8, 0)
-			h.add_child(s)
-			continue
-		var b := Button.new()
-		b.custom_minimum_size = Vector2(32, 30)
-		b.tooltip_text = it[2]
-		b.focus_mode = Control.FOCUS_NONE
-		var ic := Control.new()
-		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		ic.offset_left = 5
-		ic.offset_top = 4
-		ic.offset_right = -5
-		ic.offset_bottom = -4
-		var icon_id: String = it[0]
-		ic.draw.connect(func(): Icons.desenhar(ic, icon_id, ic.size, pal.get("text", Color.BLACK)))
-		b.add_child(ic)
-		var id: int = it[1]
-		b.pressed.connect(func(): _on_menu(id))
-		h.add_child(b)
-		tool_btns[id] = b
+	h.name = "GruposFerramentas"
+	h.add_theme_constant_override("separation", 5)
+	toolbar_scroll.add_child(h)
+	var grupos := {
+		121: [["novo", 0, "Criar novo projeto (Ctrl+N)"], ["abre", 2, "Abrir projeto"], ["salva", 7, "Salvar projeto (F2)"]],
+		122: [["desfazer", 80, "Desfazer última edição (Ctrl+Z)"], ["refazer", 81, "Refazer edição (Ctrl+Y)"], ["apaga", 50, "Apagar seleção (Delete)"], ["desmarca", 51, "Limpar seleção"], ["seleciona", 55, "Selecionar todos os elementos"], ["desloca", 52, "Deslocar trecho selecionado"], ["divide", 53, "Dividir trecho"]],
+		123: [["zoom_mais", 30, "Aumentar zoom (Ctrl+I)"], ["zoom_menos", 31, "Reduzir zoom (Ctrl+O)"], ["janela", 34, "Zoom por janela (Ctrl+J)"], ["pan", 35, "Mover visualização - Pan (Ctrl+P)"], ["zoom_max", 36, "Ajustar à extensão (Ctrl+A)"]],
+		125: [["verificar", 145, "Verificar rede antes do dimensionamento"], ["calculo", 42, "Abrir dimensionamento (Ctrl+D)"], ["planilhas", 41, "Abrir planilhas de resultados e orçamento (Ctrl+E)"], ["ruas", 4, "Adicionar camada de arruamento e quadras"], ["curvas", 3, "Adicionar camada de curvas de nível"], ["pontos", 5, "Adicionar camada de pontos cotados"], ["mde", 132, "Adicionar um MDE do terreno (GeoTIFF)"], ["perfil", 54, "Abrir perfil longitudinal e exportar perfil"], ["dxf", 9, "Exportar planta em DXF"], ["obs", 43, "Abrir relatório de observações do dimensionamento"], ["tracado", 40, "Voltar ao traçado da rede"], ["loc", 26, "Localizar elemento (F5)"]]
+	}
+	for gid in grupos:
+		var gh := HBoxContainer.new()
+		gh.add_theme_constant_override("separation", 1)
+		if not h.get_child_count() == 0:
+			var sep := VSeparator.new()
+			sep.custom_minimum_size = Vector2(8, 22)
+			var sep_line := StyleBoxLine.new()
+			sep_line.color = pal.get("border", Color("c9d3de"))
+			sep_line.thickness = 2
+			sep_line.vertical = true
+			sep.add_theme_stylebox_override("separator", sep_line)
+			gh.add_child(sep)
+		h.add_child(gh)
+		toolbar_groups[gid] = gh
+		gh.visible = bool(opts.get("barras_ferramentas", {}).get(str(gid), true))
+		for it in grupos[gid]:
+			var b := Button.new()
+			b.custom_minimum_size = Vector2(68 if str(it[0]) == "tracado" else (46 if str(it[0]) in ["mde", "obs", "dxf", "loc"] else 32), 30)
+			b.tooltip_text = it[2]
+			b.focus_mode = Control.FOCUS_NONE
+			var icon_id: String = it[0]
+			if icon_id == "verificar":
+				b.text = "Verificar"
+			elif icon_id == "dxf":
+				var rotulo := Label.new()
+				rotulo.text = "DXF"
+				rotulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				rotulo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				rotulo.add_theme_font_size_override("font_size", 11)
+				rotulo.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+				rotulo.offset_top = -15
+				rotulo.offset_bottom = -1
+				b.add_child(rotulo)
+				var seta := Control.new()
+				seta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				seta.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+				seta.offset_top = 2
+				seta.offset_bottom = 11
+				seta.draw.connect(func ():
+					var centro := seta.size.x / 2.0
+					var cor: Color = pal.get("text", Color.BLACK)
+					seta.draw_line(Vector2(centro - 9, 4), Vector2(centro + 8, 4), cor, 1.5, true)
+					seta.draw_polyline(PackedVector2Array([Vector2(centro + 4, 1), Vector2(centro + 8, 4), Vector2(centro + 4, 7)]), cor, 1.5, true))
+				b.add_child(seta)
+			elif icon_id in ["mde", "obs", "tracado", "loc"]:
+				b.text = {"mde": "MDE", "obs": "OBS", "tracado": "Traçado", "loc": "LOC"}[icon_id]
+			else:
+				var ic := Control.new()
+				ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				ic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+				ic.offset_left = 5
+				ic.offset_top = 4
+				ic.offset_right = -5
+				ic.offset_bottom = -4
+				ic.draw.connect(func (): Icons.desenhar(ic, icon_id, ic.size, pal.get("text", Color.BLACK)))
+				b.add_child(ic)
+			var id: int = it[1]
+			b.pressed.connect(func (): _on_menu(id))
+			gh.add_child(b)
+			tool_btns[id] = b
+	_atualizar_separadores_toolbar()
 	return m
+
+func _build_layer_panel() -> Control:
+	var panel := PanelContainer.new()
+	panel.name = "PainelCamadas"
+	panel.custom_minimum_size = Vector2(190, 0)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	panel.add_child(box)
+	var heading := HBoxContainer.new()
+	box.add_child(heading)
+	var title := Label.new()
+	title.text = "Camadas"
+	title.add_theme_font_size_override("font_size", 15)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(title)
+	var close_button := Button.new()
+	close_button.text = "×"
+	close_button.tooltip_text = "Fechar painel de camadas"
+	close_button.custom_minimum_size = Vector2(28, 26)
+	close_button.focus_mode = Control.FOCUS_NONE
+	close_button.pressed.connect(func (): _set_layer_panel_visible(false))
+	heading.add_child(close_button)
+	var hint := Label.new()
+	hint.text = "Botão direito: zoom, estilo e ações"
+	hint.add_theme_font_size_override("font_size", 10)
+	box.add_child(hint)
+	layer_filter = LineEdit.new()
+	layer_filter.name = "FiltroCamadas"
+	layer_filter.placeholder_text = "Filtrar camadas..."
+	layer_filter.clear_button_enabled = true
+	layer_filter.text_changed.connect(func (_texto: String): _refresh_layer_tree())
+	box.add_child(layer_filter)
+	layer_empty_hint = Label.new()
+	layer_empty_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layer_empty_hint.add_theme_font_size_override("font_size", 11)
+	layer_empty_hint.visible = false
+	box.add_child(layer_empty_hint)
+	layer_tree = Tree.new()
+	layer_tree.name = "ListaCamadas"
+	layer_tree.hide_root = true
+	layer_tree.columns = 2
+	layer_tree.set_column_title(0, "")
+	layer_tree.set_column_title(1, "")
+	layer_tree.set_column_expand(0, false)
+	layer_tree.set_column_custom_minimum_width(0, 25)
+	layer_tree.set_column_expand(1, true)
+	layer_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layer_tree.item_edited.connect(_on_layer_item_edited)
+	layer_tree.gui_input.connect(_on_layer_tree_input)
+	layer_tree.set_drag_forwarding(Callable(self, "_get_layer_drag_data"), Callable(self, "_can_drop_layer_data"), Callable(self, "_drop_layer_data"))
+	layer_tree.tooltip_text = "Arraste uma camada para alterar sua ordem visual. O MDE permanece na base."
+	box.add_child(layer_tree)
+	layer_popup = PopupMenu.new()
+	layer_popup.id_pressed.connect(_on_layer_context)
+	add_child(layer_popup)
+	layer_remove_dialog = ConfirmationDialog.new()
+	layer_remove_dialog.title = "Remover camada de consulta"
+	layer_remove_dialog.ok_button_text = "Remover"
+	layer_remove_dialog.cancel_button_text = "Cancelar"
+	layer_remove_dialog.confirmed.connect(_confirmar_remocao_outra)
+	add_child(layer_remove_dialog)
+	layer_rename_dialog = ConfirmationDialog.new()
+	layer_rename_dialog.title = "Renomear camada de consulta"
+	layer_rename_dialog.dialog_text = "Novo nome da camada:"
+	layer_rename_dialog.ok_button_text = "Aplicar"
+	layer_rename_dialog.cancel_button_text = "Cancelar"
+	layer_rename_edit = LineEdit.new()
+	layer_rename_edit.placeholder_text = "Nome da camada"
+	layer_rename_edit.custom_minimum_size = Vector2(340, 0)
+	layer_rename_dialog.add_child(layer_rename_edit)
+	layer_rename_dialog.confirmed.connect(_confirmar_renomeacao_outra)
+	add_child(layer_rename_dialog)
+	return panel
+
+
+func _atualizar_separadores_toolbar() -> void:
+	var grupo_anterior_visivel := false
+	for id in [121, 122, 123, 125]:
+		var grupo: HBoxContainer = toolbar_groups.get(id)
+		if grupo == null:
+			continue
+		for filho in grupo.get_children():
+			if filho is VSeparator:
+				filho.visible = grupo.visible and grupo_anterior_visivel
+		if grupo.visible:
+			grupo_anterior_visivel = true
+
+
+func _layer_specs() -> Array:
+	var out: Array = []
+	if not proj.get("trechos", []).is_empty():
+		out.append(["trechos", "Trechos da rede"])
+	if not proj.get("nodes", []).is_empty():
+		out.append(["nos", "Nós e PVs"])
+	if not topo.ruas.is_empty():
+		out.append(["ruas", "Arruamento"])
+	if not topo.curvas.is_empty():
+		out.append(["curvas", "Curvas de nível"])
+	if not topo.pontos.is_empty():
+		out.append(["pontos", "Pontos cotados"])
+	if topo.mde != null:
+		out.append(["mde", "MDE: " + str(proj.get("mde", {}).get("nome", "GeoTIFF"))])
+	if not proj.get("bacias", []).is_empty():
+		out.append(["bacias", "Bacias"])
+	if not proj.get("ligacoes", []).is_empty():
+		out.append(["ligacoes", "Ligações"])
+	var interf: Dictionary = proj.get("interferencias", {})
+	for camada in interf.get("camadas", []):
+		out.append(["interferencia:" + str(camada), "Interferência: " + str(camada)])
+	for camada in proj.get("outras", []):
+		out.append(["outra:" + str(camada.get("id", camada.get("nome", "Camada"))), str(camada.get("nome", "Camada"))])
+	return _ordenar_specs_camadas(out)
+
+
+func _ordenar_specs_camadas(specs: Array) -> Array:
+	var por_chave: Dictionary = {}
+	for spec in specs:
+		por_chave[str(spec[0])] = spec
+	var padrao: Array = []
+	for key in ["nos", "trechos", "ligacoes"]:
+		if por_chave.has(key):
+			padrao.append(por_chave[key])
+	for prefixo in ["outra:", "interferencia:"]:
+		for i in range(specs.size() - 1, -1, -1):
+			var spec: Array = specs[i]
+			if str(spec[0]).begins_with(prefixo):
+				padrao.append(spec)
+	for key in ["bacias", "pontos", "ruas", "curvas", "mde"]:
+		if por_chave.has(key):
+			padrao.append(por_chave[key])
+	var chaves_padrao: Dictionary = {}
+	for spec in padrao:
+		chaves_padrao[str(spec[0])] = true
+	for spec in specs:
+		if not chaves_padrao.has(str(spec[0])):
+			padrao.append(spec)
+			chaves_padrao[str(spec[0])] = true
+	var salvas: Array = proj.get("ordem_camadas", [])
+	if salvas.is_empty():
+		return padrao
+	var ordenadas: Array = []
+	var adicionadas: Dictionary = {}
+	for key in salvas:
+		var k := str(key)
+		if por_chave.has(k) and not adicionadas.has(k):
+			ordenadas.append(por_chave[k])
+			adicionadas[k] = true
+	for spec in padrao:
+		var chave_nova := str(spec[0])
+		if not adicionadas.has(chave_nova):
+			ordenadas.append(spec)
+			adicionadas[chave_nova] = true
+	return ordenadas
+
+
+func _indice_camada(key: String) -> int:
+	var specs := _layer_specs()
+	for i in specs.size():
+		if str(specs[i][0]) == key:
+			return i
+	return -1
+
+
+func _camadas_ordem_desenho() -> Array:
+	var ordem: Array = _layer_specs().duplicate()
+	ordem.reverse()
+	return ordem
+
+
+func _mover_camada(key: String, direcao: int) -> bool:
+	if key == "mde":
+		return false
+	var specs := _layer_specs()
+	var atual := _indice_camada(key)
+	var destino := atual + direcao
+	if atual < 0 or destino < 0 or destino >= specs.size():
+		return false
+	if str(specs[destino][0]) == "mde":
+		return false
+	return _mover_camada_para_indice(key, destino)
+
+
+func _mover_camada_para_indice(key: String, indice_destino: int) -> bool:
+	if key == "mde":
+		return false
+	var specs := _layer_specs()
+	var atual := _indice_camada(key)
+	if atual < 0:
+		return false
+	var ordem: Array = []
+	for spec in specs:
+		ordem.append(str(spec[0]))
+	ordem.remove_at(atual)
+	var indice_mde := ordem.find("mde")
+	var maximo := indice_mde if indice_mde >= 0 else ordem.size()
+	var destino := clampi(indice_destino, 0, maximo)
+	ordem.insert(destino, key)
+	if ordem == specs.map(func (spec): return str(spec[0])):
+		return false
+	proj["ordem_camadas"] = ordem
+	on_changed("visual")
+	set_status("Ordem das camadas atualizada.")
+	return true
+
+
+func _restaurar_ordem_camadas() -> bool:
+	if not proj.has("ordem_camadas"):
+		set_status("As camadas ja estao na ordem padrao.")
+		return false
+	proj.erase("ordem_camadas")
+	on_changed("visual")
+	set_status("Ordem padrao das camadas restaurada.")
+	return true
+
+
+func _get_layer_drag_data(position: Vector2) -> Variant:
+	var item := layer_tree.get_item_at_position(position)
+	if item == null:
+		return null
+	var key := str(item.get_metadata(0))
+	if key == "" or key == "mde":
+		return null
+	layer_tree.set_selected(item, 1)
+	var preview := Label.new()
+	preview.text = item.get_text(1)
+	preview.add_theme_color_override("font_color", Color("#183b56"))
+	preview.add_theme_stylebox_override("normal", StyleBoxFlat.new())
+	layer_tree.set_drag_preview(preview)
+	return {"layer_key": key}
+
+
+func _can_drop_layer_data(position: Vector2, data: Variant) -> bool:
+	if not data is Dictionary or not data.has("layer_key"):
+		return false
+	var source := str(data["layer_key"])
+	if source == "" or source == "mde":
+		return false
+	var alvo := layer_tree.get_item_at_position(position)
+	if alvo == null:
+		layer_tree.drop_mode_flags = Tree.DROP_MODE_INBETWEEN
+		return true
+	var key_alvo := str(alvo.get_metadata(0))
+	if key_alvo == "mde" or key_alvo == source:
+		return false
+	layer_tree.drop_mode_flags = Tree.DROP_MODE_INBETWEEN
+	return true
+
+
+func _drop_layer_data(position: Vector2, data: Variant) -> void:
+	if not data is Dictionary or not data.has("layer_key"):
+		return
+	var source := str(data["layer_key"])
+	var specs := _layer_specs()
+	var alvo := layer_tree.get_item_at_position(position)
+	var indice_destino := specs.size()
+	if alvo != null:
+		var key_alvo := str(alvo.get_metadata(0))
+		if key_alvo == "mde" or key_alvo == source:
+			return
+		var secao := layer_tree.get_drop_section_at_position(position)
+		_mover_camada_para_alvo(source, key_alvo, secao > 0)
+	else:
+		_mover_camada_para_indice(source, indice_destino)
+
+
+func _mover_camada_para_alvo(key: String, alvo_key: String, abaixo: bool) -> bool:
+	var indice_alvo := _indice_camada(alvo_key)
+	if indice_alvo < 0 or alvo_key == "mde" or key == alvo_key:
+		return false
+	return _mover_camada_para_indice(key, indice_alvo + (1 if abaixo else 0))
+
+
+func _set_layer_panel_visible(show_panel: bool) -> void:
+
+
+
+	layer_panel.visible = show_panel and view != "planilhas"
+	var pm: PopupMenu = menus.get("Exibir")
+	if pm != null:
+		var index := pm.get_item_index(120)
+		if index >= 0:
+			pm.set_item_checked(index, show_panel)
+	opts["painel_camadas"] = show_panel
+	salvar_config()
+
+
+func _on_workspace_split_dragged(offset: int) -> void:
+	opts["largura_painel_camadas"] = clampi(offset, 190, 600)
+	salvar_config()
+
+
+func _definir_visibilidade_todas_camadas(visivel: bool) -> void:
+	var specs := _layer_specs()
+	if specs.is_empty():
+		set_status("Nenhuma camada carregada.")
+		return
+	var all: Dictionary = proj.get("camadas", {})
+	for spec in specs:
+		var key := str(spec[0])
+		var state: Dictionary = all.get(key, {})
+		state["visivel"] = visivel
+		all[key] = state
+	proj["camadas"] = all
+	on_changed("visual")
+	set_status("Todas as camadas estão %s." % ("visíveis" if visivel else "ocultas"))
+
+
+func _layer_state(key: String) -> Dictionary:
+	var all: Dictionary = proj.get("camadas", {})
+	var state: Dictionary = all.get(key, {})
+	return state
+
+
+func _layer_visible(key: String) -> bool:
+	return bool(_layer_state(key).get("visivel", true))
+
+
+func _layer_color(key: String, fallback: Color) -> Color:
+	var hex := str(_layer_state(key).get("cor", ""))
+	if hex.is_valid_html_color():
+		return Color.from_string(hex, fallback)
+	return fallback
+
+
+func _layer_font(key: String) -> Font:
+	var family := str(_layer_state(key).get("fonte", ""))
+	if family == "":
+		return get_theme_default_font()
+	if not layer_fonts.has(family):
+		var font := SystemFont.new()
+		font.font_names = PackedStringArray([family, "Arial", "DejaVu Sans", "Liberation Sans", "sans-serif"])
+		layer_fonts[family] = font
+	return layer_fonts[family]
+
+
+func _cor_opcao(nome: String, fallback: Color) -> Color:
+	var valor = opts.get(nome, fallback)
+	if valor is Color:
+		return valor
+	var html := str(valor)
+	if html != "" and not html.begins_with("#"):
+		html = "#" + html
+	return Color.from_string(html, fallback) if html.is_valid_html_color() else fallback
+
+
+func _cor_padrao_camada(key: String) -> Color:
+	var fallback := Color("#8159a8")
+	match key:
+		"trechos", "nos":
+			fallback = Color(0.12, 0.25, 0.75)
+		"ruas":
+			fallback = _cor_opcao("cor_ruas", Color("#339eb8"))
+		"curvas":
+			fallback = _cor_opcao("cor_principal", Color("#ee7340"))
+		"pontos":
+			fallback = _cor_opcao("cor_pontos", Color("#2673bf"))
+		"bacias":
+			fallback = Color(0.2, 0.6, 0.3, 0.9)
+		"ligacoes":
+			fallback = Color(0.2, 0.5, 0.2)
+		"mde":
+			fallback = Color("#8996a3")
+		_:
+			if key.begins_with("interferencia:"):
+				var cores := [Color(0.0, 0.55, 0.85), Color(0.15, 0.6, 0.25), Color(0.75, 0.3, 0.75), Color(0.85, 0.5, 0.0), Color(0.45, 0.45, 0.45)]
+				var nomes: Array = proj.get("interferencias", {}).get("camadas", [])
+				var pos := nomes.find(key.trim_prefix("interferencia:"))
+				fallback = cores[maxi(pos, 0) % cores.size()]
+	return _layer_color(key, fallback)
+
+
+func _icone_cor_camada(cor: Color) -> Texture2D:
+	var imagem := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	imagem.fill(Color(0, 0, 0, 0))
+	imagem.fill_rect(Rect2i(1, 1, 14, 14), Color("#596579"))
+	imagem.fill_rect(Rect2i(3, 3, 10, 10), cor)
+	return ImageTexture.create_from_image(imagem)
+
+
+func _refresh_layer_tree() -> void:
+	if layer_tree == null:
+		return
+	layer_tree.clear()
+	var root := layer_tree.create_item()
+	var specs := _layer_specs()
+	var filtro := layer_filter.text.strip_edges().to_lower() if layer_filter != null else ""
+	var visiveis := 0
+	for spec in specs:
+		var key := str(spec[0])
+		var nome := str(spec[1])
+		if filtro != "" and not nome.to_lower().contains(filtro) and not key.to_lower().contains(filtro):
+			continue
+		var item := layer_tree.create_item(root)
+		item.set_text(1, nome)
+		item.set_metadata(0, key)
+		item.set_metadata(1, key)
+		item.set_cell_mode(0, TreeItem.CELL_MODE_CHECK)
+		item.set_editable(0, true)
+		item.set_checked(0, _layer_visible(key))
+		var cor := _cor_padrao_camada(key)
+		item.set_icon(1, _icone_cor_camada(cor))
+		item.set_icon_max_width(1, 16)
+		item.set_tooltip_text(1, "Visibilidade apenas da visualização; os dados continuam disponíveis para o cálculo.")
+		visiveis += 1
+	if layer_empty_hint != null:
+		layer_empty_hint.visible = visiveis == 0
+		layer_empty_hint.text = "Nenhuma camada carregada." if specs.is_empty() else "Nenhuma camada encontrada."
+
+
+func _on_layer_item_edited() -> void:
+	var item := layer_tree.get_edited()
+	if item == null or layer_tree.get_edited_column() != 0:
+		return
+	var key := str(item.get_metadata(0))
+	var all: Dictionary = proj.get("camadas", {})
+	var state: Dictionary = all.get(key, {})
+	state["visivel"] = item.is_checked(0)
+	all[key] = state
+	proj["camadas"] = all
+	on_changed("visual")
+
+
+func _on_layer_tree_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		var item := layer_tree.get_item_at_position(event.position)
+		if item != null:
+			layer_tree.set_selected(item, 0)
+			layer_props_key = str(item.get_metadata(0))
+			_atualizar_menu_contextual_camada(layer_props_key)
+			layer_popup.position = Vector2i(get_global_mouse_position())
+			layer_popup.popup()
+			layer_tree.accept_event()
+
+
+func _on_layer_context(id: int) -> void:
+	if id == 129:
+		plan.zoom_na_camada(layer_props_key)
+	elif id == 131:
+		var nome := _nome_camada_consulta(layer_props_key)
+		layer_remove_dialog.title = _titulo_remocao_camada(layer_props_key)
+		layer_remove_dialog.dialog_text = "Remover “%s” deste projeto? O arquivo original não será apagado." % nome
+		layer_remove_dialog.popup_centered()
+	elif id == 132:
+		layer_rename_edit.text = _nome_camada_consulta(layer_props_key)
+		layer_rename_edit.select_all()
+		layer_rename_dialog.popup_centered()
+	elif id == 130:
+		_open_layer_properties(layer_props_key)
+	elif id == 135:
+		_mover_camada(layer_props_key, -1)
+	elif id == 136:
+		_mover_camada(layer_props_key, 1)
+
+
+func _atualizar_menu_contextual_camada(key: String) -> void:
+	layer_popup.clear()
+	layer_popup.add_item("Zoom para camada", 129)
+	layer_popup.add_separator()
+	if key.begins_with("outra:") or key.begins_with("interferencia:"):
+		layer_popup.add_item("Renomear camada...", 132)
+		layer_popup.add_item("Remover camada...", 131)
+	if key != "mde":
+		layer_popup.add_separator()
+		layer_popup.add_item("Mover para cima", 135)
+		layer_popup.add_item("Mover para baixo", 136)
+		var specs := _layer_specs()
+		var posicao := _indice_camada(key)
+		var indice := layer_popup.get_item_index(135)
+		layer_popup.set_item_disabled(indice, posicao <= 0)
+		indice = layer_popup.get_item_index(136)
+		var destino_baixo_tem_mde := posicao >= 0 and posicao + 1 < specs.size() and str(specs[posicao + 1][0]) == "mde"
+		layer_popup.set_item_disabled(indice, posicao < 0 or posicao >= specs.size() - 1 or destino_baixo_tem_mde)
+	layer_popup.add_item("Propriedades...", 130)
+
+
+func _nome_outra_camada(key: String) -> String:
+	if not key.begins_with("outra:"):
+		return ""
+	var ident := key.trim_prefix("outra:")
+	for camada in proj.get("outras", []):
+		if str(camada.get("id", camada.get("nome", "Camada"))) == ident:
+			return str(camada.get("nome", "Camada"))
+	return ""
+
+
+func _nome_camada_consulta(key: String) -> String:
+	if key.begins_with("interferencia:"):
+		return key.trim_prefix("interferencia:")
+	return _nome_outra_camada(key)
+
+
+func _titulo_remocao_camada(key: String) -> String:
+	if key.begins_with("interferencia:"):
+		return "Remover camada de interfer" + String.chr(234) + "ncia"
+	if key.begins_with("outra:"):
+		return "Remover camada de consulta"
+	return "Remover camada"
+
+
+func _confirmar_renomeacao_outra() -> void:
+	_renomear_outra_camada(layer_props_key, layer_rename_edit.text)
+
+
+func _renomear_outra_camada(key: String, novo_nome: String) -> bool:
+	if key.begins_with("interferencia:"):
+		return _renomear_interferencia_camada(key, novo_nome)
+	if not key.begins_with("outra:"):
+		return false
+	var ident := key.trim_prefix("outra:")
+	var nome := novo_nome.strip_edges()
+	if nome.is_empty():
+		set_status("O nome da camada não pode ficar vazio.")
+		return false
+	var alvo: Dictionary = {}
+	for camada in proj.get("outras", []):
+		var id_camada := str(camada.get("id", camada.get("nome", "Camada")))
+		if id_camada == ident:
+			alvo = camada
+		elif str(camada.get("nome", "")).strip_edges().to_lower() == nome.to_lower():
+			set_status("Já existe uma camada de consulta com esse nome.")
+			return false
+	if alvo.is_empty():
+		return false
+	alvo["nome"] = nome
+	on_changed("visual")
+	set_status("Camada renomeada para “%s”." % nome)
+	return true
+
+
+func _renomear_interferencia_camada(key: String, novo_nome: String) -> bool:
+	var ident := key.trim_prefix("interferencia:")
+	var nome := novo_nome.strip_edges()
+	if nome.is_empty():
+		set_status("O nome da camada não pode ficar vazio.")
+		return false
+	var interf: Dictionary = proj.get("interferencias", {})
+	var nomes: Array = interf.get("camadas", [])
+	var indice := nomes.find(ident)
+	if indice < 0:
+		return false
+	for existente in nomes:
+		if str(existente) != ident and str(existente).strip_edges().to_lower() == nome.to_lower():
+			set_status("Já existe uma camada de interferência com esse nome.")
+			return false
+	nomes[indice] = nome
+	interf["camadas"] = nomes
+	for feicao in interf.get("feicoes", []):
+		if str(feicao.get("camada", "")) == ident:
+			feicao["camada"] = nome
+	proj["interferencias"] = interf
+	var estilos: Dictionary = proj.get("camadas", {})
+	if estilos.has(key):
+		estilos["interferencia:" + nome] = estilos[key]
+		estilos.erase(key)
+	proj["camadas"] = estilos
+	on_changed("visual")
+	set_status("Camada de interferência renomeada.")
+	return true
+
+
+func _confirmar_remocao_outra() -> void:
+	_remover_outra_camada(layer_props_key)
+
+
+func _remover_outra_camada(key: String) -> bool:
+	if key.begins_with("interferencia:"):
+		return _remover_interferencia_camada(key)
+	if not key.begins_with("outra:"):
+		return false
+	var ident := key.trim_prefix("outra:")
+	var mantidas: Array = []
+	var removida := false
+	for camada in proj.get("outras", []):
+		var id_camada := str(camada.get("id", camada.get("nome", "Camada")))
+		if id_camada == ident:
+			removida = true
+		else:
+			mantidas.append(camada)
+	if not removida:
+		return false
+	proj["outras"] = mantidas
+	var estilos: Dictionary = proj.get("camadas", {})
+	estilos.erase(key)
+	proj["camadas"] = estilos
+	on_changed("visual")
+	set_status("Camada de consulta removida do projeto.")
+	return true
+
+
+func _remover_interferencia_camada(key: String) -> bool:
+	var nome := key.trim_prefix("interferencia:")
+	var interf: Dictionary = proj.get("interferencias", {})
+	var camadas: Array = interf.get("camadas", [])
+	if not camadas.has(nome):
+		return false
+	var mantidas: Array = []
+	for camada in camadas:
+		if str(camada) != nome:
+			mantidas.append(camada)
+	interf["camadas"] = mantidas
+	var feicoes_mantidas: Array = []
+	for feicao in interf.get("feicoes", []):
+		if str(feicao.get("camada", "")) != nome:
+			feicoes_mantidas.append(feicao)
+	interf["feicoes"] = feicoes_mantidas
+	proj["interferencias"] = interf
+	var estilos: Dictionary = proj.get("camadas", {})
+	estilos.erase(key)
+	proj["camadas"] = estilos
+	on_changed("visual")
+	set_status("Camada de interferência removida do projeto.")
+	return true
+
+
+func _build_layer_properties() -> void:
+	layer_props = AcceptDialog.new()
+	layer_props.title = "Propriedades da camada"
+	layer_props.ok_button_text = "Aplicar"
+	layer_props_tabs = TabContainer.new()
+	layer_props_tabs.custom_minimum_size = Vector2(480, 290)
+	layer_props.add_child(layer_props_tabs)
+	var box := VBoxContainer.new()
+	box.name = "Propriedades"
+	box.add_theme_constant_override("separation", 8)
+	layer_props_tabs.add_child(box)
+	layer_color_row = HBoxContainer.new()
+	layer_color_row.add_child(Label.new())
+	layer_color_row.get_child(0).text = "Cor"
+	layer_color_picker = ColorPickerButton.new()
+	layer_color_picker.custom_minimum_size = Vector2(38, 28)
+	layer_color_picker.tooltip_text = "Selecionar cor visualmente"
+	layer_color_picker.color = Color("339eb8")
+	layer_color_picker.color_changed.connect(_on_layer_color_chosen)
+	layer_color_row.add_child(layer_color_picker)
+	layer_color_edit = LineEdit.new()
+	layer_color_edit.placeholder_text = "ex.: #339EB8"
+	layer_color_row.add_child(layer_color_edit)
+	box.add_child(layer_color_row)
+	layer_width_row = HBoxContainer.new()
+	var width_label := Label.new()
+	width_label.text = "Espessura da linha"
+	layer_width_row.add_child(width_label)
+	layer_width_edit = SpinBox.new()
+	layer_width_edit.min_value = 0.5
+	layer_width_edit.max_value = 8.0
+	layer_width_edit.step = 0.5
+	layer_width_row.add_child(layer_width_edit)
+	box.add_child(layer_width_row)
+	layer_labels_row = HBoxContainer.new()
+	layer_labels_edit = CheckBox.new()
+	layer_labels_edit.text = "Exibir rótulos/valores"
+	layer_labels_row.add_child(layer_labels_edit)
+	box.add_child(layer_labels_row)
+	layer_font_size_row = HBoxContainer.new()
+	var font_label := Label.new()
+	font_label.text = "Tamanho dos rótulos"
+	layer_font_size_row.add_child(font_label)
+	layer_font_size_edit = SpinBox.new()
+	layer_font_size_edit.min_value = 6
+	layer_font_size_edit.max_value = 30
+	layer_font_size_edit.step = 1
+	layer_font_size_edit.value = 11
+	layer_font_size_row.add_child(layer_font_size_edit)
+	box.add_child(layer_font_size_row)
+	layer_font_row = HBoxContainer.new()
+	var family_label := Label.new()
+	family_label.text = "Fonte"
+	layer_font_row.add_child(family_label)
+	layer_font_edit = OptionButton.new()
+	for family in ["Padrão do sistema", "Arial", "Segoe UI", "DejaVu Sans", "Consolas"]:
+		layer_font_edit.add_item(family)
+		layer_font_edit.set_item_metadata(layer_font_edit.item_count - 1, "" if family == "Padrão do sistema" else family)
+	layer_font_row.add_child(layer_font_edit)
+	box.add_child(layer_font_row)
+	layer_opacity_row = HBoxContainer.new()
+	var opacity_label := Label.new()
+	opacity_label.text = "Opacidade do raster (%)"
+	layer_opacity_row.add_child(opacity_label)
+	layer_opacity_edit = SpinBox.new()
+	layer_opacity_edit.min_value = 0
+	layer_opacity_edit.max_value = 100
+	layer_opacity_edit.step = 5
+	layer_opacity_edit.value = 100
+	layer_opacity_row.add_child(layer_opacity_edit)
+	layer_opacity_row.visible = false
+	box.add_child(layer_opacity_row)
+	var exibicao_page := VBoxContainer.new()
+	exibicao_page.name = "Exibição"
+	exibicao_page.add_theme_constant_override("separation", 12)
+	layer_props_tabs.add_child(exibicao_page)
+	var explicacao_dxf := Label.new()
+	explicacao_dxf.text = "Ajuste a exibição das camadas vetoriais do projeto, incluindo topografia, ruas, pontos cotados e opções de exportação."
+	explicacao_dxf.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	exibicao_page.add_child(explicacao_dxf)
+	layer_dxf_display_button = Button.new()
+	layer_dxf_display_button.text = "Ajustes de exibição..."
+	layer_dxf_display_button.pressed.connect(_abrir_ajustes_dxf_da_camada)
+	exibicao_page.add_child(layer_dxf_display_button)
+	layer_props.confirmed.connect(_save_layer_properties)
+	add_child(layer_props)
+
+
+func _open_layer_properties(key: String) -> void:
+	layer_props_key = key
+	var state := _layer_state(key)
+	var raster := key == "mde"
+	layer_color_row.visible = not raster
+	layer_width_row.visible = not raster
+	layer_labels_row.visible = not raster
+	layer_font_size_row.visible = not raster
+	layer_font_row.visible = not raster
+	layer_opacity_row.visible = raster
+	layer_props_loading = true
+	layer_color_edit.text = str(state.get("cor", ""))
+	var cor_salva := str(state.get("cor", ""))
+	layer_color_picker.color = Color.from_string(cor_salva, Color("339eb8")) if cor_salva.is_valid_html_color() else Color("339eb8")
+	layer_width_edit.value = float(state.get("espessura", 1.5))
+	layer_labels_edit.button_pressed = bool(state.get("rotulos", true))
+	layer_font_size_edit.value = float(state.get("tamanho", 11))
+	layer_opacity_edit.value = clampf(float(state.get("opacidade", 1.0)) * 100.0, 0.0, 100.0)
+	var family := str(state.get("fonte", ""))
+	for i in layer_font_edit.item_count:
+		if str(layer_font_edit.get_item_metadata(i)) == family:
+			layer_font_edit.select(i)
+			break
+	layer_props_loading = false
+	layer_props_tabs.current_tab = 0
+	layer_props.popup_centered_clamped(Vector2i(520, 350))
+
+
+func _abrir_ajustes_dxf_da_camada() -> void:
+	var chave_camada := layer_props_key
+	layer_props.hide()
+	var dialogo_dxf: AcceptDialog = dlg.abrir_exibicao_dxf(0)
+	dialogo_dxf.visibility_changed.connect(func ():
+		if not dialogo_dxf.visible:
+			Callable(self, "_retornar_propriedades_camada").call_deferred(chave_camada, 1))
+
+
+func _retornar_propriedades_camada(chave: String, aba: int) -> void:
+	_open_layer_properties(chave)
+	layer_props_tabs.current_tab = aba
+
+
+func _on_layer_color_chosen(cor: Color) -> void:
+	if not layer_props_loading and layer_color_edit != null:
+		layer_color_edit.text = cor.to_html(false)
+
+
+func _save_layer_properties() -> void:
+	var raster := layer_props_key == "mde"
+	var color_text := layer_color_edit.text.strip_edges()
+	if not raster and color_text != "" and not color_text.is_valid_html_color():
+		dlg.mensagem("Propriedades da camada", "Informe uma cor hexadecimal válida, como #339EB8.")
+		return
+	var all: Dictionary = proj.get("camadas", {})
+	var state: Dictionary = all.get(layer_props_key, {})
+	if raster:
+		state["opacidade"] = layer_opacity_edit.value / 100.0
+	else:
+		if color_text != "":
+			state["cor"] = color_text
+		state["espessura"] = layer_width_edit.value
+		state["rotulos"] = layer_labels_edit.button_pressed
+		state["tamanho"] = layer_font_size_edit.value
+		state["fonte"] = str(layer_font_edit.get_item_metadata(layer_font_edit.selected))
+	all[layer_props_key] = state
+	proj["camadas"] = all
+	on_changed("visual")
+	_refresh_layer_tree()
 
 
 func _build_statusbar() -> Control:
@@ -979,7 +1937,8 @@ func _build_statusbar() -> Control:
 	sbar.add_child(sh)
 	for m in [["cc", "C+C", "Fixar cotas e coordenadas do ponto cotado mais próximo (F6)"],
 			["prx", "PRX", "Fixar a cota do ponto cotado mais próximo (F7)"],
-			["int", "INT", "Interpolação de cotas nas curvas de nível (F8)"]]:
+			["int", "INT", "Interpolação de cotas nas curvas de nível (F8)"],
+			["mde", "MDE", "Cota do pixel GeoTIFF correspondente ao PV"]]:
 		var b := Button.new()
 		b.text = m[1]
 		b.toggle_mode = true
@@ -1045,6 +2004,9 @@ func _mostrar(v: String) -> void:
 	view = "planilhas" if v == "planilhas" else "tracado"
 	plan.visible = view == "tracado"
 	sheets_box.visible = view == "planilhas"
+
+
+	layer_panel.visible = view == "tracado" and bool(opts.get("painel_camadas", true))
 	if view == "planilhas":
 		_refresh_sheet(sheets.current_tab)
 		tables[SHEETS[sheets.current_tab][0]].grab_focus()
@@ -1072,8 +2034,10 @@ func _atualizar_menus() -> void:
 	_set_disabled(55, not tr)
 	_set_disabled(52, nm != 1 or not tr)
 	_set_disabled(54, nm == 0 or not resultados_validos)
-	_set_disabled(43, results.get("obs", []).is_empty())
-	_set_disabled(9, not resultados_validos)
+	_set_disabled(43, not resultados_validos)
+	_set_disabled(133, _layer_specs().is_empty())
+	_set_disabled(134, _layer_specs().is_empty())
+	_set_disabled(9, proj["nodes"].is_empty() and topo.vazio())
 	_set_disabled(10, tr)
 	_set_disabled(13, tr)
 	_set_disabled(27, tr)
@@ -1085,7 +2049,8 @@ func _atualizar_menus() -> void:
 	_set_disabled(81, redo_stack.is_empty())
 	for k in [4, 5]:
 		sheets.set_tab_disabled(k, not resultados_validos)
-	sheets.set_tab_disabled(6, results.get("obs", []).is_empty())
+	sheets.set_tab_disabled(6, not resultados_validos)
+	sheets.set_tab_disabled(7, not resultados_validos)
 	atualizar_modos()
 
 
@@ -1098,9 +2063,9 @@ func atualizar_modos() -> void:
 		if k in ["orto", "osnap"]:
 			b.set_pressed_no_signal(bool(opts.get(k, k == "osnap")))
 			continue
-		b.disabled = (k == "int" and not tem_c) or (k != "int" and not tem_p)
+		b.disabled = (k == "int" and not tem_c) or (k in ["cc", "prx"] and not tem_p) or (k == "mde" and topo.mde == null)
 		b.set_pressed_no_signal(m == k and not b.disabled)
-	var po: PopupMenu = menus["Opções"]
+	var po: PopupMenu = menus["Exibir"]
 	po.set_item_checked(po.get_item_index(38), bool(opts.get("orto", false)))
 	po.set_item_checked(po.get_item_index(39), bool(opts.get("osnap", true)))
 	_set_disabled(44, not tem_p)
@@ -1128,16 +2093,20 @@ func alternar_osnap() -> void:
 
 func _set_modo(m: String) -> void:
 	if m == "int" and not topo.tem_curvas():
-		set_status("Leia antes um DXF de topografia (curvas de nível).")
+		set_status("Adicione uma camada de curvas de nível para usar esse modo.")
 		m = str(opts["cota_modo"])
 	elif (m == "cc" or m == "prx") and not topo.tem_pontos():
-		set_status("Leia antes um DXF de pontos cotados.")
+		set_status("Adicione uma camada de pontos cotados para usar esse modo.")
+		m = str(opts["cota_modo"])
+	elif m == "mde" and topo.mde == null:
+		set_status("Adicione um MDE GeoTIFF antes de selecionar esse modo.")
 		m = str(opts["cota_modo"])
 	opts["cota_modo"] = m
 	salvar_config()
 	atualizar_modos()
 	var nomes := {"none": "sem cálculo automático de cotas", "cc": "fixar cotas e coordenadas (ponto cotado mais próximo)",
-		"prx": "fixar a cota do ponto cotado mais próximo", "int": "interpolação nas curvas de nível"}
+		"prx": "fixar a cota do ponto cotado mais próximo", "int": "interpolação nas curvas de nível",
+		"mde": "cota do pixel do MDE"}
 	set_status("Modo do traçado: %s." % nomes.get(m, m))
 
 
@@ -1147,11 +2116,15 @@ func cota_auto(w: Vector2, rapido := false) -> Dictionary:
 	var raio := float(opts.get("raio", 100.0))
 	var nr := 8 * int(opts.get("precisao", 3))
 	if rapido:
+		if str(opts.get("cota_modo", "int")) == "mde" and topo.mde != null:
+			return topo.mde.cota(w)
 		if topo.tem_curvas():
 			return topo.cota_curvas(w, raio, 12)
 		var pq: Dictionary = topo.ponto_proximo(w, float(opts.get("raio_pontos", 100.0)))
 		return {"ok": pq["ok"], "z": pq["pt"].z if pq["ok"] else NAN}
 	match str(opts.get("cota_modo", "int")):
+		"mde":
+			if topo.mde != null: return topo.mde.cota(w)
 		"cc":
 			var pp: Dictionary = topo.ponto_proximo(w, float(opts.get("raio_pontos", 100.0)))
 			if pp["ok"]:
@@ -1168,6 +2141,8 @@ func cota_auto(w: Vector2, rapido := false) -> Dictionary:
 
 ## criterio: 1 curvas, 2 pontos, 3 ambos
 func cota_criterio(w: Vector2, criterio: int) -> Dictionary:
+	if criterio == 4 and topo.mde != null:
+		return topo.mde.cota(w)
 	return topo.cota(w, criterio, float(opts.get("raio", 100.0)), 8 * int(opts.get("precisao", 3)), float(opts.get("raio_pontos", 100.0)))
 
 
@@ -1196,13 +2171,67 @@ func recalcular_cotas(todos: bool, criterio: int) -> void:
 
 # ------------------------------------------------------------------ cálculo
 
+func _normalizar_coordenadas_bacias() -> void:
+
+
+
+	for bacia in proj.get("bacias", []):
+		if not bacia is Dictionary or not bacia.get("poligono", []) is Array:
+			continue
+		var pontos: Array = []
+		for ponto in bacia["poligono"]:
+			if ponto is Array and ponto.size() >= 2:
+				pontos.append([float(ponto[0]), float(ponto[1])])
+			else:
+				pontos.append(ponto)
+		bacia["poligono"] = pontos
+
+
+
+func resumo_desniveis(res: Dictionary) -> String:
+	if not bool(res.get("ok", false)): return ""
+	var nos := Net.node_map(proj)
+	var degraus: Array[String] = []
+	var tubos: Array[String] = []
+	for id in res.get("nodes", {}):
+		var nr: Dictionary = res.nodes[id]
+		var nome := str(nos.get(int(id), {}).get("nome", id))
+		if bool(nr.get("tq", false)): tubos.append(nome)
+		elif bool(nr.get("degrau", false)): degraus.append(nome)
+	var texto := "Verificação dos órgãos concluída."
+	texto += "\nCom degrau: %d" % degraus.size()
+	if not degraus.is_empty(): texto += " (nós %s)" % ", ".join(degraus.slice(0, 8))
+	if degraus.size() > 8: texto += " e mais %d" % (degraus.size() - 8)
+	texto += "\nCom tubo de queda: %d" % tubos.size()
+	if not tubos.is_empty(): texto += " (nós %s)" % ", ".join(tubos.slice(0, 8))
+	if tubos.size() > 8: texto += " e mais %d" % (tubos.size() - 8)
+	return texto
+
 func executar_calculo(gravar := true) -> Dictionary:
 	plan.cancelar()
+	_normalizar_coordenadas_bacias()
 	if bool(proj["params"]["num_auto"]) and Calc.validar_rede(proj).is_empty():
-		Net.renumerar(proj)
+		Net.renumerar(proj, true)
+	var materiais_convertidos: Array = []
+	if bool(proj["params"].get("rede_plastica", false)) and int(proj["params"].get("ajuste_rug", 0)) != 4:
+		for t in proj.get("trechos", []):
+			var material_atual := str(t.get("material", ""))
+			if material_atual != "" and not Db.material_plastico(material_atual):
+				t["material"] = "PVC"
+				materiais_convertidos.append(str(t.get("nome", "?")))
 	var t0 := Time.get_ticks_msec()
+	_limpar_filtros_obs()
 	results = Calc.calcular(proj, db, Callable(self, "_cota_para_calculo"))
+	if not materiais_convertidos.is_empty():
+		results["obs"].append([", ".join(PackedStringArray(materiais_convertidos)),
+			"Opção Rede 100% Plástico: o material não plástico desses trechos foi substituído por PVC.", {"gravidade": "Atenção", "tipo": "Material"}])
+		if str(results.get("luz", "")) == "verde":
+			results["luz"] = "amarela"
 	if bool(results["ok"]):
+		var nos_calc := Net.node_map(proj)
+		for id in results.get("nodes", {}):
+			if nos_calc.has(int(id)):
+				Net.aplicar_classificacao_no(nos_calc[int(id)], results.nodes[id])
 		var tm := Net.trecho_map(proj)
 		for tid in results["rows"].keys():
 			var t: Dictionary = tm[tid]
@@ -1237,10 +2266,8 @@ func executar_calculo(gravar := true) -> Dictionary:
 		set_status("Resultado NÃO aprovado: há restrições impeditivas (ver Planilha de Observações). %d trechos calculados." % results["rows"].size())
 		registro.acao("Dimensionamento com restrições impeditivas (não aprovado)")
 	else:
-		set_status("Dimensionamento concluído: %d trechos, %d observação(ões)%s. Total orçado: R$ %s." % [
-			results["rows"].size(), results["obs"].size(),
-			", %d alerta(s) da rede" % results.get("alertas", []).size() if not results.get("alertas", []).is_empty() else "",
-			fmt(results["orc"]["total"], 2)])
+		set_status("Dimensionamento concluído: %d trechos, %d observação(ões). Total orçado: R$ %s." % [
+			results["rows"].size(), results["obs"].size(), fmt(results["orc"]["total"], 2)])
 	return results
 
 
@@ -1272,12 +2299,64 @@ func texto_alertas(alertas: Array, max_itens := 12) -> String:
 
 
 func _gravar_res() -> void:
-	opts["res_num"] = int(opts.get("res_num", 0)) + 1
-	var nome := "%s%03d.RES" % [str(opts.get("prefixo", "CESG")), int(opts["res_num"])]
-	var path := _data_dir().path_join(nome)
+	var prefixo := str(opts.get("prefixo", "CESG"))
+	var nome := ""
+	var path := ""
+	var num := 0
+	var dxf_dir := _diretorio_resultados_dxf()
+	if dxf_dir != "":
+		DirAccess.make_dir_recursive_absolute(dxf_dir)
+		num = int(proj.get("resultados_res_num", 0)) + 1
+		nome = "%s%03d.RES" % [prefixo, num]
+		path = dxf_dir.path_join(nome)
+		while FileAccess.file_exists(path):
+			num += 1
+			nome = "%s%03d.RES" % [prefixo, num]
+			path = dxf_dir.path_join(nome)
+	else:
+		num = int(opts.get("res_num", 0)) + 1
+		nome = "%s%03d.RES" % [prefixo, num]
+		path = _data_dir().path_join(nome)
 	if gravar_texto(path, Report.memorial(proj, results, "%s %s" % [APP_NAME, VERSAO], extra_memorial()), false, false):
 		ultimo_res = nome
-	salvar_config()
+		if dxf_dir != "":
+			proj["resultados_res_num"] = num
+		else:
+			opts["res_num"] = num
+			salvar_config()
+
+
+func _iniciar_serie_resultados_dxf(path: String) -> void:
+
+	if not results.is_empty() or proj.has("resultados_dxf_subdir"):
+		return
+	var base_dir := current_path.get_base_dir() if current_path != "" else path.get_base_dir()
+	var base_nome := path.get_file().get_basename().validate_filename()
+	if base_nome == "":
+		base_nome = "Projeto"
+	var subdir := "Resultados_" + base_nome
+	var destino := base_dir.path_join(subdir)
+	var sufixo := 2
+	while DirAccess.dir_exists_absolute(destino):
+		subdir = "Resultados_%s_%02d" % [base_nome, sufixo]
+		destino = base_dir.path_join(subdir)
+		sufixo += 1
+	var erro := DirAccess.make_dir_recursive_absolute(destino)
+	if erro != OK:
+		registro.aviso("Não foi possível criar a pasta de resultados %s (erro %d)." % [destino, erro])
+		return
+	proj["resultados_dxf_base"] = path.get_base_dir()
+	proj["resultados_dxf_subdir"] = subdir
+	proj["resultados_res_num"] = 0
+	ultimo_res = "Ainda não definido"
+
+
+func _diretorio_resultados_dxf() -> String:
+	var subdir := str(proj.get("resultados_dxf_subdir", ""))
+	if subdir == "":
+		return ""
+	var base := current_path.get_base_dir() if current_path != "" else str(proj.get("resultados_dxf_base", ""))
+	return base.path_join(subdir) if base != "" else ""
 
 
 # ------------------------------------------------------------------ rastreabilidade e bloqueio de exportação
@@ -1336,7 +2415,7 @@ func _bloqueio(oque: String) -> Dictionary:
 		return {}
 	var msg := "Exportação de %s bloqueada: %s." % [oque, m]
 	if oque.begins_with("planta"):
-		msg += "\n\nPara exportar só o traçado, sem resultados, use Arquivos › Exporta traçado para DXF (sem resultados)."
+		msg += "\n\nA exportação da planta (Saídas › Exportar planta para DXF) gera só o traçado, sem resultados hidráulicos, enquanto o resultado não estiver aprovado e atualizado."
 	set_status(msg.get_slice("\n", 0))
 	registro.aviso(msg.replace("\n\n", " "))
 	return {"ok": false, "motivo": msg}
@@ -1373,14 +2452,38 @@ func exportar_memorial(path: String) -> Dictionary:
 	return {"ok": ok, "motivo": "" if ok else "falha ao gravar " + path}
 
 
-func exportar_planta(path: String) -> Dictionary:
-	var b := _bloqueio("planta DXF com resultados")
-	if not b.is_empty():
-		return b
-	var ok := gravar_texto(path, Report.dxf_planta(proj, results, topo, opts, db, identificador()))
+func dados_exportacao_planta() -> Dictionary:
+	return results if motivo_bloqueio() == "" else {}
+
+
+func exportar_planta_configurada(path: String, cfg: Dictionary) -> bool:
+	var dados := dados_exportacao_planta()
+	var aprovados := not dados.is_empty()
+	var exportador := preload("res://planta_dxf.gd").new()
+	var texto: String = exportador.gerar(proj, dados, topo, cfg, identificador() if aprovados else "")
+	var ok := not texto.is_empty() and gravar_texto(path, texto)
 	if ok:
-		set_status("Planta exportada: " + path)
-	return {"ok": ok, "motivo": "" if ok else "falha ao gravar " + path}
+		set_status("Planta DXF salva: " + path + ("" if aprovados else " — sem resultados hidráulicos"))
+		_mensagem_arquivo("Exportação da planta", path, "Planta exportada com êxito.",
+			"Não foi possível exportar a planta.", true,
+			"" if aprovados else "O arquivo contém o traçado sem resultados hidráulicos.")
+	return ok
+
+
+func exportar_planta(path: String) -> Dictionary:
+
+	var com_resultados := motivo_bloqueio() == ""
+	var dados: Dictionary = results if com_resultados else {}
+	var rastreio := identificador() if com_resultados else ""
+	var ok := gravar_texto(path, Report.dxf_planta(proj, dados, topo, opts, db, rastreio, "" if com_resultados else NOTA_TRACADO))
+	if ok:
+		set_status(("Planta exportada com resultados: " if com_resultados else "Planta exportada: traçado atual, sem resultados hidráulicos — ") + path)
+	_mensagem_arquivo("Exportação da planta", path,
+		"A exportação da planta foi concluída com êxito.",
+		"Não foi possível exportar a planta.", ok,
+		"O DXF contém apenas o traçado, sem resultados hidráulicos." if ok and not com_resultados else ("Motivo: falha ao gravar o arquivo." if not ok else ""))
+	return {"ok": ok, "motivo": "" if ok else "falha ao gravar " + path, "com_resultados": com_resultados,
+		"aviso": "" if com_resultados else "Planta do traçado atual, sem resultados hidráulicos. Dimensione com Ctrl+D para incluí-los."}
 
 
 func exportar_perfil(rows: Array, titulo: String, path: String) -> Dictionary:
@@ -1388,13 +2491,19 @@ func exportar_perfil(rows: Array, titulo: String, path: String) -> Dictionary:
 	if not b.is_empty():
 		return b
 	var ok := gravar_texto(path, Report.dxf_perfil(rows, titulo, float(opts.get("exp_escala", 1000.0)), identificador()))
+	if ok:
+		set_status("Perfil exportado: " + path)
+	_mensagem_arquivo("Exportação do perfil", path,
+		"O perfil foi exportado com êxito.",
+		"Não foi possível exportar o perfil.", ok,
+		"Motivo: falha ao gravar o arquivo." if not ok else "")
 	return {"ok": ok, "motivo": "" if ok else "falha ao gravar " + path}
 
 
 ## Exporta uma aba de planilha (csv, xlsx, html ou pdf, pela extensão). Resultados e orçamento
 ## só saem como finais com resultado aprovado e atualizado.
 func exportar_planilha_arquivo(key: String, path: String) -> Dictionary:
-	if key in ["res", "orc"]:
+	if key in ["res", "orc", "orc_resumo"]:
 		var b := _bloqueio("planilha de %s" % ("resultados" if key == "res" else "orçamento"))
 		if not b.is_empty():
 			return b
@@ -1403,6 +2512,7 @@ func exportar_planilha_arquivo(key: String, path: String) -> Dictionary:
 		if SHEETS[i][0] == key:
 			idx = i
 	if idx < 0:
+		dlg.mensagem("Exportação da planilha", "Não foi possível exportar: planilha desconhecida.")
 		return {"ok": false, "motivo": "planilha desconhecida"}
 	_refresh_sheet(idx)
 	var dados: Array = tables[key].dados()
@@ -1419,12 +2529,16 @@ func exportar_planilha_arquivo(key: String, path: String) -> Dictionary:
 			ok = gravar_texto(path, Report.html(titulo, dados, projeto, "Identificador do resultado: %s • %s" % [info["Identificador do resultado"], info["Banco"]]))
 		"pdf":
 			var linhas: Array = ["Projeto: %s   •   Identificador do resultado: %s" % [projeto, info["Identificador do resultado"]], ""]
-			linhas.append_array(Report.tabela_texto(dados))
+			linhas.append_array(Report.observacoes_pdf(dados) if key == "obs" else Report.tabela_texto(dados))
 			ok = gravar_bytes(path, Report.pdf(titulo, linhas))
 		_:
 			ok = gravar_texto(path, Report.csv(dados), true)
 	if ok:
 		set_status("Planilha exportada: " + path)
+	_mensagem_arquivo("Exportação da planilha", path,
+		"A planilha foi exportada com êxito (%d linhas)." % dados.size(),
+		"Não foi possível exportar a planilha.", ok,
+		"Motivo: falha ao gravar o arquivo." if not ok else "")
 	return {"ok": ok, "motivo": "" if ok else "falha ao gravar " + path, "linhas": dados.size()}
 
 
@@ -1452,6 +2566,8 @@ func _refresh_sheet(idx: int) -> void:
 		return
 	var key: String = SHEETS[idx][0]
 	var gt: GridTable = tables[key]
+	if key == "res":
+		_atualizar_cabecalho_rugosidade()
 	match key:
 		"trechos", "dimens", "quant":
 			gt.set_rows(_rows_trechos(key))
@@ -1461,8 +2577,24 @@ func _refresh_sheet(idx: int) -> void:
 			gt.set_rows(_rows_res())
 		"orc":
 			gt.set_rows(_rows_orc())
+		"orc_resumo":
+			gt.set_rows(_rows_orc_resumo())
 		"obs":
-			gt.set_rows(_rows_obs())
+			obs_cache = _rows_obs()
+			_filtrar_obs()
+
+
+func _on_sheet_tab_changed(idx: int) -> void:
+	_refresh_sheet(idx)
+	if idx >= 0 and idx < SHEETS.size() and str(SHEETS[idx][0]) == "obs":
+		set_status("Duplo clique em uma observação ou pressione Enter para localizar o trecho no desenho.")
+
+
+func _atualizar_cabecalho_rugosidade() -> void:
+	if not tables.has("res"):
+		return
+	var metodo := int(proj.get("params", {}).get("metodo", 1))
+	tables["res"].definir_titulo_coluna("rug", "Rug. n/k\nini/fim")
 
 
 func _rows_trechos(key: String) -> Array:
@@ -1497,8 +2629,15 @@ func _rows_nos() -> Array:
 	var linha := func(nid: int, col: String) -> Dictionary:
 		var n: Dictionary = nodes[nid]
 		vistos[nid] = true
+		var tipo_exibido := str(n["tipo"])
+		var tipo_calculado: bool = resultados_atuais and results.get("nodes", {}).has(nid)
+		if tipo_calculado:
+			var nr: Dictionary = results["nodes"][nid]
+			if bool(nr.get("degrau", false)) or bool(nr.get("tq", false)):
+				tipo_exibido = Db.rotulo_no(nr)
 		return {"_meta": nid, "coletor": col, "nome": str(n["nome"]), "n": n["n"], "e": n["e"], "ct": n["ct"],
-			"qp_i": n["qp_i"], "qp_f": n["qp_f"], "tipo": str(n["tipo"]), "ct_ok": bool(n.get("ct_ok", true)),
+			"qp_i": n["qp_i"], "qp_f": n["qp_f"], "tipo": tipo_exibido, "ct_ok": bool(n.get("ct_ok", true)),
+			"_ro": (["tipo"] if tipo_calculado else []) + ([] if Net.permite_vazao_pontual(str(n["tipo"])) else ["qp_i", "qp_f"]),
 			"_st": {} if bool(n.get("ct_ok", true)) else {"cores": {"ct": Color(0.85, 0.1, 0.1)}}}
 	for sq in Net.sequencias(proj):
 		var first := true
@@ -1520,7 +2659,6 @@ func _rows_res() -> Array:
 	if not resultados_validos:
 		return rows
 	var rr: Dictionary = results["rows"]
-	var dec_rug := 4 if int(proj["params"]["metodo"]) == 0 else 3
 	var verm := Color(0.8, 0.1, 0.1)
 	for sq in Net.sequencias(proj):
 		var first := true
@@ -1528,10 +2666,11 @@ func _rows_res() -> Array:
 			if not rr.has(tid):
 				continue
 			var r: Dictionary = rr[tid]
+			var dec_rug := 4 if Calc.eh_interceptor({"situacao": r.get("situacao", "")}) or int(proj["params"]["metodo"]) == 0 else 3
 			var cores := {}
 			if float(r["yd_f"]) > float(r["lim"]) + 1e-9:
 				cores["yd"] = verm
-			if float(r["sigma"]) < float(proj["params"]["tensao_min"]) - 0.005:
+			if float(r["sigma"]) < float(r.get("tensao_min_aplicada", proj["params"]["tensao_min"])) - 0.005:
 				cores["sv"] = verm
 			if float(r["v_f"]) > float(proj["params"]["v_max"]):
 				cores["v"] = verm
@@ -1554,45 +2693,150 @@ func _rows_orc() -> Array:
 	var rows: Array = []
 	if not resultados_validos:
 		return rows
-	var azul := Color(0.1, 0.25, 0.75)
+	var cor_sec := Color("e9eef2")
+	var cor_total := Color("dce7ef")
 	if motivo_bloqueio() != "":
-		rows.append({"_meta": null, "desc": "ORÇAMENTO PRELIMINAR — não aprovado ou desatualizado", "un": "", "q": "", "c1": "", "c2": "", "total": "",
-			"_st": {"color": Color(0.8, 0.1, 0.1)}})
+		rows.append({"_meta": null, "desc": "ORÇAMENTO PRELIMINAR — não aprovado ou desatualizado", "un": "", "q": "", "unit": "", "total": "",
+			"_st": {"color": Color(0.65, 0.12, 0.12), "bg": Color("f7e8e8")}})
 	for l in results["orc"]["linhas"]:
-		var r := {"_meta": null, "desc": str(l.get("desc", "")), "un": str(l.get("un", "")), "q": "", "c1": "", "c2": "", "total": ""}
+		var r := {"_meta": null, "codigo": str(l.get("codigo", "")), "desc": str(l.get("desc", "")), "un": str(l.get("un", "")), "q": "", "unit": "", "total": ""}
 		match str(l["tipo"]):
 			"sec":
-				r["_st"] = {"color": azul}
-				r["c1"] = str(l.get("c1", ""))
-				r["c2"] = str(l.get("c2", ""))
+				r["_st"] = {"color": Color("263746"), "bg": cor_sec}
 			"item":
-				r["q"] = fmt(l["q"], int(l.get("dec", 2)))
-				if l.has("c1"):
-					r["c1"] = l["c1"]
-				if l.has("c2"):
-					r["c2"] = l["c2"]
+				if l.has("q"):
+					r["q"] = fmt(l["q"], int(l.get("dec", 2)))
+				if l.has("unit"):
+					r["unit"] = l["unit"]
+				elif l.has("c1") or l.has("c2"):
+					r["unit"] = float(l.get("c1", 0.0)) + float(l.get("c2", 0.0))
 				if l.has("total"):
 					r["total"] = l["total"]
 			"total":
-				r["c2"] = "Total:"
+				r["desc"] = "VALOR TOTAL DO ORÇAMENTO"
 				r["total"] = l["total"]
-				r["_st"] = {"color": Color(0.05, 0.05, 0.05)}
+				r["_st"] = {"color": Color("17324d"), "bg": cor_total}
 		rows.append(r)
 	return rows
 
 
-func _rows_obs() -> Array:
+func _rows_orc_resumo() -> Array:
 	var rows: Array = []
-	if results.is_empty():
+	if not resultados_validos:
 		return rows
-	var ant := ""
-	for o in results["obs"]:
-		var tr := str(o[0])
-		rows.append({"_meta": null, "trecho": tr if tr != ant else "", "obs": str(o[1]), "_st": {"color": Color(0.6, 0.0, 0.0)}})
-		ant = tr
-	if rows.is_empty():
-		rows.append({"_meta": null, "trecho": "", "obs": "Nenhuma restrição encontrada no dimensionamento."})
+	for item in results.get("orc", {}).get("resumo", []):
+		var r := {"_meta": null, "desc": str(item.get("desc", "")),
+			"percentual": fmt(float(item.get("percentual", 0.0)), 2), "total": fmt(float(item.get("total", 0.0)), 2)}
+		if str(item.get("tipo", "")) == "total":
+			r["_st"] = {"color": Color("17324d"), "bg": Color("dce7ef")}
+		rows.append(r)
 	return rows
+
+
+func _barra_obs() -> Control:
+	var barra := HBoxContainer.new()
+	for opcao in ["Todas as gravidades", "Erro", "Advertência", "Atenção", "Informação", "Sem classificação"]:
+		obs_gravidade.add_item(opcao)
+	barra.add_child(obs_gravidade)
+	obs_gravidade.item_selected.connect(func (_idx): _filtrar_obs())
+	obs_busca.placeholder_text = "Buscar por coletor, trecho, tipo ou mensagem"
+	obs_busca.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	barra.add_child(obs_busca)
+	obs_busca.text_changed.connect(func (_texto): _filtrar_obs())
+	barra.add_child(obs_contagem)
+	var limpar := Button.new()
+	limpar.text = "Limpar filtros"
+	limpar.pressed.connect(func ():
+		_limpar_filtros_obs()
+		_filtrar_obs())
+	barra.add_child(limpar)
+	barra.tooltip_text = "A exportação desta aba respeita os filtros. Todas as planilhas inclui o relatório completo."
+	return barra
+
+
+func _limpar_filtros_obs() -> void:
+	obs_gravidade.select(0)
+	obs_busca.text = ""
+
+
+func _filtrar_obs() -> void:
+	var visiveis := []
+	var busca := obs_busca.text.strip_edges()
+	for linha in obs_cache:
+		if obs_gravidade.selected > 0 and linha.gravidade != obs_gravidade.text:
+			continue
+		if not busca.is_empty() and not ("%s %s %s %s" % [linha.coletor, linha.trecho, linha.tipo, linha.obs]).containsn(busca):
+			continue
+		visiveis.append(linha)
+	obs_contagem.text = "%d de %d" % [visiveis.size(), obs_cache.size()]
+	if visiveis.is_empty():
+		if not obs_cache.is_empty():
+			visiveis.append({"obs": "Nenhuma ocorrência corresponde aos filtros."})
+		elif not resultados_validos:
+			visiveis.append({"obs": "Sem resultado de dimensionamento válido."})
+		else:
+			visiveis.append({"gravidade": "Conforme", "obs": "Nenhuma restrição encontrada no dimensionamento.",
+				"_st": {"bg": Color("def5e5"), "color": Color("14532d")}})
+	tables["obs"].set_rows(visiveis)
+
+
+const CORES_OBS := {
+	"Erro": ["fde2e2", "7b1717"], "Advertência": ["ffe5ca", "833500"],
+	"Atenção": ["fff2cc", "684500"], "Informação": ["e8f2fb", "183b56"],
+	"Sem classificação": ["edf0f3", "374151"]
+}
+
+
+func _rows_obs() -> Array:
+	var rows := []
+	var ids_por_nome := {}
+	var coletores := {}
+	for trecho in proj.get("trechos", []):
+		var tid := int(trecho.id)
+		ids_por_nome[str(trecho.nome).strip_edges()] = tid
+		coletores[tid] = str(trecho.get("coletor", ""))
+	for o in results.get("obs", []):
+		if not o is Array or o.size() < 2:
+			continue
+		var nome := str(o[0]).strip_edges()
+		var texto := str(o[1])
+		var det: Dictionary = o[2] if o.size() > 2 and o[2] is Dictionary else {}
+		var ids := []
+		var grupos := []
+		if det.has("tid"):
+			ids.append(int(det.tid))
+			grupos.append(str(det.coletor))
+		elif nome != "Rede":
+			for parte in nome.split(","):
+				var tid: int = ids_por_nome.get(parte.strip_edges(), -1)
+				if tid >= 0:
+					ids.append(tid)
+					if not grupos.has(coletores[tid]):
+						grupos.append(coletores[tid])
+		var grav := str(det.get("gravidade", "Atenção" if texto.begins_with("Alerta:") else "Sem classificação"))
+		var cores: Array = CORES_OBS.get(grav, CORES_OBS["Sem classificação"])
+		rows.append({"_meta": {"trechos": ids, "nomes": nome.split(",")}, "coletor": ", ".join(grupos),
+			"trecho": nome if nome != "" else "Rede", "obs": texto, "gravidade": grav,
+			"tipo": det.get("tipo", ""), "calculado": det.get("calculado", ""), "limite": det.get("limite", ""),
+			"_st": {"bg": Color(cores[0]), "color": Color(cores[1])},
+			"_tooltip": texto + ("\nDuplo clique ou Enter para localizar." if not ids.is_empty() else "")})
+	return rows
+
+
+func _on_observation_row_activated(metadata: Variant) -> void:
+	if not metadata is Dictionary:
+		set_status("Esta observação não está associada a um trecho específico.")
+		return
+	var ids: Array = metadata.get("trechos", [])
+	if ids.is_empty():
+		set_status("Esta observação se aplica à rede toda; não há um trecho específico para localizar.")
+		return
+	_mostrar("tracado")
+	if not plan.localizar_trechos(ids):
+		set_status("Não foi possível localizar o trecho associado a esta observação.")
+		return
+	var nomes: Array = metadata.get("nomes", [])
+	set_status("Trecho(s) %s localizado(s). O destaque permanece até o próximo clique no desenho." % ", ".join(PackedStringArray(nomes)))
 
 
 func _on_sheet_cells(key: String, changes: Array) -> void:
@@ -1616,9 +2860,14 @@ func _on_sheet_cells(key: String, changes: Array) -> void:
 					n["ct"] = float(v)
 					n["ct_ok"] = true
 				"tipo":
-					n["tipo"] = str(v).split("-")[0]
+					var tipo_novo := str(v).split("-")[0]
+					if tipo_novo == "TP" and not Net.til_passagem_valido(proj, int(n.id)):
+						set_status("TIL de passagem exige no máximo uma entrada e uma saída. Use PV na confluência.")
+						continue
+					Net.definir_tipo_no(n, tipo_novo)
 				"qp_i", "qp_f":
-					n[k] = maxf(float(v), 0.0)
+					if Net.permite_vazao_pontual(str(n["tipo"])):
+						n[k] = maxf(float(v), 0.0)
 				_:
 					n[k] = v
 			continue
@@ -1649,6 +2898,26 @@ func _on_sheet_cells(key: String, changes: Array) -> void:
 # ------------------------------------------------------------------ comandos
 
 func _on_menu(id: int) -> void:
+	if id >= Mapa.INICIO and id < Mapa.INICIO + Mapa.TEMAS.size():
+		var temas: PopupMenu = menus["Mapa temático"]
+		for idx in temas.item_count:
+			temas.set_item_checked(idx, temas.get_item_id(idx) == id)
+		plan.tema = Mapa.TEMAS.keys()[id - Mapa.INICIO]
+		plan.atualizar_tema()
+		_mostrar("tracado")
+		return
+	if id >= 121 and id <= 125:
+		var tbm: PopupMenu = menus["Barras de ferramentas"]
+		var index := tbm.get_item_index(id)
+		tbm.set_item_checked(index, not tbm.is_item_checked(index))
+		if toolbar_groups.has(id):
+			toolbar_groups[id].visible = tbm.is_item_checked(index)
+		_atualizar_separadores_toolbar()
+		var visibility: Dictionary = opts.get("barras_ferramentas", {})
+		visibility[str(id)] = tbm.is_item_checked(index)
+		opts["barras_ferramentas"] = visibility
+		salvar_config()
+		return
 	if id >= 100 and id < 110:
 		var rec: Array = opts.get("recentes", [])
 		if id - 100 < rec.size():
@@ -1676,6 +2945,8 @@ func _on_menu(id: int) -> void:
 		6:
 			topo.limpar()
 			proj["topo"] = {}
+			proj.erase("mde")
+			opts["cota_modo"] = "none"
 			on_changed("topo")
 			set_status("Base topográfica removida.")
 		7:
@@ -1686,10 +2957,7 @@ func _on_menu(id: int) -> void:
 		8:
 			_salvar_como()
 		9:
-			if not _avisar_bloqueio("planta DXF com resultados"):
-				dlg.abrir_exibicao_dxf(3, _exportar_planta)
-		29:
-			dlg.abrir_exibicao_dxf(3, _exportar_tracado)
+			abrir_exportacao_planta()
 		10:
 			_exportar_planilha()
 		11:
@@ -1703,6 +2971,10 @@ func _on_menu(id: int) -> void:
 			pedir_arquivo("abrir", ["*.geojson, *.json ; GeoJSON"], "", importar_bacias)
 		93:
 			pedir_arquivo("abrir", ["*.geojson, *.json ; GeoJSON"], "", importar_interferencias)
+		131:
+			_pedir_vetor("outras")
+		132:
+			pedir_arquivo("abrir", ["*.tif, *.tiff ; Modelo Digital de Elevação GeoTIFF"], "", importar_mde)
 		94:
 			pedir_arquivo("salvar", ["*.geojson ; GeoJSON"], _safe_name() + "-interferencias.geojson", exportar_interferencias)
 		95:
@@ -1724,7 +2996,7 @@ func _on_menu(id: int) -> void:
 		14:
 			pedir_arquivo("pasta", [], "", _definir_data_dir)
 		15:
-			pedir_arquivo("abrir", ["*.json ; Banco de itens de custo"], "", _definir_banco)
+			pedir_arquivo("abrir", ["*.json ; Banco de dados (JSON)"], "", _definir_banco, "Selecionar arquivo do banco de dados")
 		17:
 			opts["db_path"] = ""
 			salvar_config()
@@ -1734,7 +3006,7 @@ func _on_menu(id: int) -> void:
 		16:
 			dlg.abrir_propriedades()
 		19:
-			_ask_discard("fim")
+			_perguntar_salvar_ao_fechar()
 		20:
 			dlg.abrir_area()
 		21:
@@ -1755,10 +3027,22 @@ func _on_menu(id: int) -> void:
 			_localizar(busca, true)
 		28:
 			classic = not classic
-			menus["Opções"].set_item_checked(menus["Opções"].get_item_index(28), classic)
+			var menu_visualizacao: PopupMenu = menu_of[28]
+			menu_visualizacao.set_item_checked(menu_visualizacao.get_item_index(28), classic)
 			salvar_config()
 			_apply_theme()
 			plan.redesenhar()
+		120:
+			var pm: PopupMenu = menus["Exibir"]
+			var index := pm.get_item_index(120)
+			var show_panel := not pm.is_item_checked(index)
+			_set_layer_panel_visible(show_panel)
+		133:
+			_definir_visibilidade_todas_camadas(true)
+		134:
+			_definir_visibilidade_todas_camadas(false)
+		137:
+			_restaurar_ordem_camadas()
 		38:
 			alternar_orto()
 		39:
@@ -1787,6 +3071,20 @@ func _on_menu(id: int) -> void:
 			plan.ajuste_maximo()
 		37:
 			plan.redesenhar()
+			set_status("Desenho atualizado.")
+		146:
+			dlg.abrir_lote()
+		147, 148, 149:
+			dlg.prever_edicao(["unir", "inverter", "alinhar"][id - 147])
+		150:
+			dlg.resumo_executivo()
+		151:
+			if not resultados_validos or not resultados_atuais or results.rows.is_empty():
+				dlg.mensagem("Prévia gráfica", "Dimensione a rede antes de comparar os padrões (Ctrl+D).")
+			else:
+				dlg.comparar_padroes()
+		145:
+			_verificar_rede()
 		40:
 			_mostrar("tracado")
 		41:
@@ -1796,7 +3094,8 @@ func _on_menu(id: int) -> void:
 			dlg.abrir_dimensionamento()
 		43:
 			_mostrar("planilhas")
-			sheets.current_tab = 6
+			sheets.current_tab = 7
+			set_status("Duplo clique em uma observação ou pressione Enter para localizar o trecho no desenho.")
 		44:
 			_set_modo("cc")
 		45:
@@ -1844,7 +3143,7 @@ func _on_menu(id: int) -> void:
 			salvar_config()
 			set_status("Verificação de atualizações ao abrir %s." % ["ligada" if opts["verificar_atualizacoes"] else "desligada"])
 		72:
-			dlg.mensagem("Créditos", "%s %s\n\nProjeto de redes de esgoto sanitário: traçado gráfico com topografia DXF,\nplanilhas, dimensionamento (NBR 9649, Manning ou Fórmula Universal),\nquantitativos, orçamento, perfis e exportação DXF.\n\nVersão modernizada inspirada no CEsg (FCTH)." % [APP_NAME, VERSAO])
+			dlg.mensagem("Créditos", "%s %s\n\nSoftware livre para dimensionamento de coletores de esgoto, com referência às normas brasileiras:\n- ABNT NBR 9649:1986 — Projeto de redes coletoras de esgoto sanitário;\n- ABNT NBR 12207:2016 — Projeto de interceptores de esgoto sanitário.\n\nInspirado no CEsg (FCTH) e no plugin QEsg do QGIS.\n\nDesenvolvido pelo CESAM-UEMS." % [APP_NAME, VERSAO])
 
 
 ## Exporta o perfil em PNG (requer renderização; no modo headless devolve ok=false).
@@ -1877,29 +3176,18 @@ func exportar_perfil_png(rows: Array, titulo: String, path: String, grid_modo :=
 	return {"ok": ok, "motivo": "" if ok else "falha ao gravar " + path, "tamanho": img.get_size()}
 
 
+func abrir_exportacao_planta() -> void:
+	var janela := preload("res://exportacao_planta.gd").new()
+	add_child(janela)
+	janela.iniciar(self)
+
+
 func _exportar_planta() -> void:
 	pedir_arquivo("salvar", ["*.dxf ; Desenho DXF"], _safe_name() + "-planta.dxf", exportar_planta)
 
 
-func _exportar_tracado() -> void:
-	pedir_arquivo("salvar", ["*.dxf ; Desenho DXF"], _safe_name() + "-tracado.dxf", exportar_tracado)
-
-
+## Nota na legenda da planta exportada sem resultados (EVAL-104: não pode parecer planta final).
 const NOTA_TRACADO := "TRAÇADO SEM RESULTADOS DE DIMENSIONAMENTO (não é planta final)"
-
-
-## Planta só do traçado (nós, trechos, nomes e extensões), sem diâmetros, cotas de coletor
-## nem identificador de resultado. Sempre disponível: não é exportação de resultado final
-## (EVAL-104 continua valendo para a planta com resultados). Fase 8, SPEC-8.05.
-func exportar_tracado(path: String) -> Dictionary:
-	if proj["trechos"].is_empty():
-		set_status("Não há trechos para exportar.")
-		return {"ok": false, "motivo": "não há trechos"}
-	var ok := gravar_texto(path, Report.dxf_planta(proj, {}, topo, opts, db, "", NOTA_TRACADO))
-	if ok:
-		set_status("Traçado exportado (sem resultados): " + path)
-		registro.acao("Exportação do traçado (DXF, sem resultados): " + path)
-	return {"ok": ok, "motivo": "" if ok else "falha ao gravar " + path}
 
 
 func _exportar_memorial(path: String) -> void:
@@ -1956,6 +3244,8 @@ func importar_bacias(path: String) -> Dictionary:
 		dlg.mensagem("Bacias — avisos", "• " + "\n• ".join(PackedStringArray(erros)))
 	set_status("%d bacia(s) importada(s)." % bacias.size())
 	on_changed("cadastro")
+	if not bacias.is_empty() and proj.get("nodes", []).is_empty():
+		plan.ajuste_maximo()
 	return {"ok": true, "bacias": bacias, "erros": erros}
 
 
@@ -1965,11 +3255,26 @@ func importar_interferencias(path: String) -> Dictionary:
 		dlg.mensagem("Interferências", str(r["erro"]))
 		registro.aviso("Importação de interferências falhou (%s): %s" % [path, r["erro"]])
 		return r
-	proj["interferencias"] = {"crs": r["crs"], "camadas": r["camadas"], "feicoes": r["feicoes"], "arquivo": path.get_file()}
+	var atual: Dictionary = proj.get("interferencias", {"crs": r["crs"], "camadas": [], "feicoes": []})
+	if not atual.has("camadas") or not atual["camadas"] is Array: atual["camadas"] = []
+	if not atual.has("feicoes") or not atual["feicoes"] is Array: atual["feicoes"] = []
+	if atual["feicoes"].is_empty(): atual["crs"] = r["crs"]
+	elif str(atual.get("crs", "")) != str(r["crs"]):
+		var erro_crs := "A nova camada de interferências usa CRS %s, diferente do CRS %s das camadas já carregadas." % [r["crs"], atual.get("crs", "")]
+		dlg.mensagem("CRS incompatível", erro_crs)
+		return {"ok": false, "erro": erro_crs}
+	for camada in r["camadas"]:
+		if not atual["camadas"].has(camada): atual["camadas"].append(camada)
+	for feat in r["feicoes"]: atual["feicoes"].append(feat)
+	var fontes: Array = atual.get("arquivos", []) if atual.get("arquivos", []) is Array else []
+	fontes.append(path.get_file()); atual["arquivos"] = fontes
+	proj["interferencias"] = atual
 	for a in r["avisos"]:
 		registro.aviso("Interferências: " + str(a))
 	set_status("%d interferência(s) em %d camada(s): %s." % [r["feicoes"].size(), r["camadas"].size(), ", ".join(PackedStringArray(r["camadas"]))])
 	on_changed("cadastro")
+	if not r["feicoes"].is_empty() and proj.get("nodes", []).is_empty():
+		plan.ajuste_maximo()
 	return r
 
 
@@ -2017,7 +3322,7 @@ func texto_balanco() -> String:
 func _definir_data_dir(path: String) -> void:
 	opts["data_dir"] = path
 	salvar_config()
-	set_status("Diretório de dados: " + path)
+	set_status("Pasta de dados: " + path)
 
 
 func _definir_banco(path: String) -> void:
@@ -2025,7 +3330,7 @@ func _definir_banco(path: String) -> void:
 	salvar_config()
 	db = Db.carregar(path)
 	on_changed("banco")
-	set_status("Banco de itens de custo: " + path)
+	set_status("Banco de dados selecionado: " + path)
 
 
 func _definir_prefixo(t: String) -> void:
@@ -2149,7 +3454,7 @@ func deslocar_trecho(tid: int, dist: float, esquerda: bool) -> void:
 
 
 func perfil() -> void:
-	if not resultados_validos:
+	if not resultados_validos or not resultados_atuais:
 		dlg.mensagem("Perfil", "O perfil está disponível somente após o dimensionamento (Ctrl+D).")
 		return
 	if plan.marked.is_empty():
@@ -2165,9 +3470,53 @@ func perfil() -> void:
 				nomes.append(str(results["rows"][tid]["coletor"]))
 	if rows.is_empty():
 		return
+	if not preparar_perfil(rows):
+		dlg.mensagem("Perfil", "Marque um caminho contínuo no sentido do escoamento, sem ramificações.")
+		return
 	var titulo := "Perfil — coletor %s  (%s a %s)%s" % [", ".join(PackedStringArray(nomes)), rows[0]["nome"], rows[-1]["nome"],
 		"  [DESATUALIZADO / NÃO APROVADO]" if motivo_bloqueio() != "" else ""]
 	dlg.abrir_perfil(rows, titulo)
+
+
+
+func preparar_perfil(rows: Array) -> bool:
+	var entradas := {}
+	for outra in results.rows.values():
+		var no := int(outra.nf)
+		if not entradas.has(no):
+			entradas[no] = []
+		entradas[no].append(outra)
+	for k in rows.size():
+		var r: Dictionary = rows[k].duplicate()
+		if k > 0 and int(rows[k - 1].nf) != int(r.ni):
+			return false
+		var dados_no: Dictionary = results.nodes.get(int(r.ni), {})
+		r["queda_no"] = dados_no.get("queda", 0.0)
+		r["tipo_no"] = dados_no.get("tipo", "")
+		r["tq_no"] = dados_no.get("tq", false)
+		r["afluentes"] = []
+		for entrada in entradas.get(int(r.ni), []):
+			if k == 0 or int(entrada.id) != int(rows[k - 1].id):
+				r.afluentes.append("%s (%s L/s)" % [entrada.nome, fmt(entrada.qj_f, 3)])
+		rows[k] = r
+	const InterferenciasPerfil = preload("res://interferencias_perfil.gd")
+	var cadastro: Dictionary = proj.get("interferencias", {})
+	var epsg := Gpkg.epsg(str(proj.get("referencia", {}).get("crs", "")))
+	var visiveis := []
+	var ignoradas := 0
+	for f in cadastro.get("feicoes", []):
+		if not _layer_visible("interferencia:" + str(f.camada)):
+			continue
+		var origem := Gpkg.epsg(str(f.get("crs", cadastro.get("crs", ""))).replace("::", ":"))
+		if epsg > 0 and origem > 0 and origem != epsg:
+			ignoradas += 1
+			continue
+		visiveis.append(f)
+	if not visiveis.is_empty():
+		InterferenciasPerfil.anexar(rows, Net.node_map(proj), visiveis)
+	if ignoradas:
+		set_status("Interferências omitidas do perfil por divergência de EPSG: %d" % ignoradas)
+	return not rows.is_empty()
 
 
 func _localizar(texto: String, proxima: bool) -> void:
@@ -2203,7 +3552,10 @@ func abrir_trecho(tid: int) -> void:
 
 # ------------------------------------------------------------------ arquivos
 
-func pedir_arquivo(modo: String, filtros: Array, nome: String, cb: Callable) -> void:
+func pedir_arquivo(modo: String, filtros: Array, nome: String, cb: Callable, titulo_dialogo: String = "") -> void:
+	if _dialogo_aberto() and not file_dialog.visible:
+		set_status("Feche a janela atual antes de abrir outro diálogo.")
+		return
 	file_cb = cb
 	file_dialog.clear_filters()
 	for f in filtros:
@@ -2217,13 +3569,15 @@ func pedir_arquivo(modo: String, filtros: Array, nome: String, cb: Callable) -> 
 			file_dialog.title = "Abrir"
 		"pasta":
 			file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
-			file_dialog.title = "Diretório de dados"
+			file_dialog.title = "Pasta de dados"
 		_:
 			file_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 			file_dialog.title = "Salvar"
+	if titulo_dialogo != "":
+		file_dialog.title = titulo_dialogo
 	file_dialog.current_dir = _data_dir()
 	file_dialog.current_file = nome
-	file_dialog.popup_centered(Vector2i(900, 560))
+	file_dialog.popup_centered_clamped(Vector2i(900, 560))
 
 
 func _on_file_selected(path: String) -> void:
@@ -2307,7 +3661,7 @@ func _do_action(action: String) -> void:
 		"novo_imagem":
 			pedir_arquivo("abrir", ["*.png, *.jpg, *.jpeg, *.bmp, *.webp, *.svg ; Imagens"], "", _novo_com_imagem)
 		"abrir":
-			pedir_arquivo("abrir", ["*.esg ; Projeto DimEsgoto", "*.json ; JSON"], "", _load_from)
+			pedir_arquivo("abrir", ["*.oesg, *.gpkg, *.esg ; Projetos OpenEsg", "*.oesg ; Projeto OpenEsg", "*.gpkg ; Projeto GeoPackage", "*.esg ; Projeto ESG", "*.json ; JSON"], "", _load_from)
 		"importar_rede":
 			pedir_arquivo("abrir", ["*.geojson, *.json ; GeoJSON"], "", importar_rede_geojson)
 		"exemplo":
@@ -2319,8 +3673,7 @@ func _do_action(action: String) -> void:
 			plan.ajuste_maximo()
 			set_status("Rede de exemplo carregada.")
 		"fim":
-			salvar_config()
-			get_tree().quit()
+			_perguntar_salvar_ao_fechar()
 		"reiniciar":
 			salvar_config()
 			registro.acao("Atualização: reiniciando na versão nova")
@@ -2337,7 +3690,11 @@ func _novo() -> void:
 
 func _set_projeto(p: Dictionary, path: String) -> void:
 	proj = p
+	if not proj.get("camadas", {}) is Dictionary:
+		proj["camadas"] = {}
 	topo.from_dict(proj.get("topo", {}))
+	_carregar_mde_projeto()
+	_limpar_filtros_obs()
 	results = {}
 	resultados_validos = false
 	resultados_atuais = false
@@ -2347,11 +3704,13 @@ func _set_projeto(p: Dictionary, path: String) -> void:
 	plan.limpar_selecao()
 	plan.cancelar()
 	plan.rastro = {}
+	plan.trechos_destaque.clear()
 	plan.destaque = Vector2(NAN, NAN)
 	plan.set_imagem(str(proj.get("imagem", "")))
 	if not topo.vazio():
-		opts["cota_modo"] = "int" if topo.tem_curvas() else "prx"
+		opts["cota_modo"] = "int" if topo.tem_curvas() else ("prx" if topo.tem_pontos() else ("mde" if topo.mde != null else "none"))
 	_update_title()
+	_refresh_layer_tree()
 	_atualizar_menus()
 	_atualizar_stale()
 	plan.redesenhar()
@@ -2361,33 +3720,72 @@ func _set_projeto(p: Dictionary, path: String) -> void:
 
 
 func _salvar_como() -> void:
-	pedir_arquivo("salvar", ["*.esg ; Projeto DimEsgoto"], _safe_name() + ".esg", func(path): _save_to(path))
+	pedir_arquivo("salvar", ["*.oesg ; Projeto OpenEsg (padrão)", "*.gpkg ; Projeto GeoPackage", "*.esg ; Projeto ESG"], _safe_name() + ".oesg", func (path): _save_to(path))
 
 
-func _save_to(path: String) -> bool:
+func _dados_projeto() -> Dictionary:
 	proj["topo"] = topo.to_dict()
-	if not _estado.is_empty():
-		_estado["topo"] = proj["topo"]
 	proj["formato"] = "dimesgoto"
 	proj["versao"] = 3
 	var dados := proj.duplicate()
 	dados["banco"] = Db.identificacao(db)
 	dados["resultados"] = {"dados": results, "validos": resultados_validos, "atuais": resultados_atuais}
-	if gravar_texto(path, JSON.stringify(_sanear(dados), "  ")):
+	return dados
+
+
+func salvar_preferencia_dxf(config: Dictionary) -> void:
+	if proj.get("dxf_exportacao", {}) == config: return
+	proj["dxf_exportacao"] = config.duplicate(true)
+	dirty = true
+	_update_title()
+
+
+func _save_to(path: String, notificar := true) -> bool:
+	var ext := path.get_extension().to_lower()
+	var motivo := ""
+	if not ext in ["oesg", "gpkg", "esg", "json"]:
+		motivo = "Use .oesg (OpenEsg), .esg ou .gpkg (GeoPackage)."
+	elif ext == "gpkg":
+		motivo = Gpkg.motivo_impede_gravacao(path)
+	if motivo != "":
+		set_status("Projeto NÃO salvo: " + motivo)
+		registro.aviso("Falha ao salvar projeto %s: %s" % [path, motivo])
+		if notificar:
+			_mensagem_arquivo("Salvamento do projeto", path, "Projeto salvo com êxito.", "Não foi possível salvar o projeto.", false, "Motivo: " + motivo)
+		return false
+	var dados := _dados_projeto()
+	var texto := JSON.stringify(_sanear(dados), "  ")
+	var ok := false
+	if ext == "gpkg":
+		var bytes := Gpkg.projeto(proj, results if motivo_bloqueio() == "" else {}, texto)
+		if not bytes.is_empty():
+			ok = gravar_bytes(path, bytes)
+	else:
+		ok = gravar_texto(path, texto)
+	if ok:
 		current_path = path
 		dirty = false
 		_lembrar_recente(path)
 		_update_title()
 		set_status("Projeto salvo: " + path)
+		if notificar:
+			_mensagem_arquivo("Salvamento do projeto", path, "O projeto foi salvo com êxito.", "Não foi possível salvar o projeto.", true)
 		return true
 	set_status("Projeto NÃO salvo: falha ao gravar %s. O arquivo anterior foi preservado." % path)
+	if notificar:
+		_mensagem_arquivo("Salvamento do projeto", path, "Projeto salvo com êxito.", "Não foi possível salvar o projeto.", false,
+			"A gravação falhou; o arquivo anterior foi preservado.")
 	return false
 
 
 func _normalizar(data: Dictionary) -> Dictionary:
 	var p := Net.novo_projeto(Calc.default_params())
-	for k in ["info", "area", "topo", "interferencias"]:
+	if data.get("dxf_exportacao") is Dictionary:
+		p["dxf_exportacao"] = data["dxf_exportacao"].duplicate(true)
+	for k in ["info", "area", "topo", "interferencias", "camadas", "outras", "mde"]:
 		if data.get(k) is Dictionary:
+			p[k] = data[k]
+		elif k == "outras" and data.get(k) is Array:
 			p[k] = data[k]
 	if data.get("referencia") is Dictionary:
 		for k in p["referencia"].keys():
@@ -2402,6 +3800,8 @@ func _normalizar(data: Dictionary) -> Dictionary:
 				var x: Dictionary = r.duplicate()
 				for k in ["e", "n", "dist", "populacao", "consumo"]:
 					x[k] = float(x[k]) if (x.get(k) is float or x.get(k) is int) else NAN
+				if x.has("linha"):
+					x["linha"] = int(x["linha"])
 				x["trecho"] = int(x.get("trecho", -1)) if x.get("trecho") != null else -1
 				x["problemas"] = x.get("problemas", []) if x.get("problemas") is Array else []
 				x["valido"] = bool(x.get("valido", false))
@@ -2423,6 +3823,7 @@ func _normalizar(data: Dictionary) -> Dictionary:
 		nds.append({"id": int(n.get("id", 0)), "nome": str(n.get("nome", "")), "e": float(n.get("e", 0.0)), "n": float(n.get("n", 0.0)),
 			"ct": float(n.get("ct", 0.0)), "ct_ok": bool(n.get("ct_ok", true)), "tipo": str(n.get("tipo", "PV")),
 			"qp_i": float(n.get("qp_i", 0.0)), "qp_f": float(n.get("qp_f", 0.0))})
+		if n.has("tipo_base"): nds[-1]["tipo_base"] = str(n.tipo_base)
 	p["nodes"] = nds
 	var trs: Array = []
 	for t in data.get("trechos", []):
@@ -2438,6 +3839,7 @@ func _normalizar(data: Dictionary) -> Dictionary:
 		base["ni"] = int(t.get("ni", 0))
 		base["nf"] = int(t.get("nf", 0))
 		base["coletor"] = str(t.get("coletor", "C1"))
+		base["material"] = Db.normalizar_nome_material(str(base.get("material", "")))
 		trs.append(base)
 	p["trechos"] = trs
 	return p
@@ -2490,18 +3892,28 @@ func _validar_arquivo(data) -> Array:
 
 
 func _load_from(path: String) -> bool:
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		set_status("Não foi possível abrir %s." % path)
-		registro.aviso("Falha ao abrir %s (%s)" % [path, error_string(FileAccess.get_open_error())])
-		return false
-	var texto := f.get_as_text()
-	f.close()
+	var texto := ""
+	var erros: Array = []
+	if path.get_extension().to_lower() == "gpkg":
+		var gpkg := Gpkg.ler_projeto(path)
+		if gpkg["ok"]:
+			texto = gpkg["texto"]
+		else:
+			erros.append(gpkg["erro"])
+	else:
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			set_status("Não foi possível abrir %s." % path)
+			registro.aviso("Falha ao abrir %s (%s)" % [path, error_string(FileAccess.get_open_error())])
+			return false
+		texto = f.get_as_text()
+		f.close()
 	var j := JSON.new()
-	var err_json := j.parse(texto)
+	var err_json := j.parse(texto) if erros.is_empty() else ERR_PARSE_ERROR
 	var data = j.data if err_json == OK else null
-	var erros: Array
-	if texto.strip_edges() == "":
+	if not erros.is_empty():
+		pass
+	elif texto.strip_edges() == "":
 		erros = ["o arquivo está vazio"]
 	elif err_json != OK:
 		erros = ["JSON inválido na linha %d: %s (arquivo corrompido ou incompleto)" % [j.get_error_line(), j.get_error_message()]]
@@ -2572,12 +3984,16 @@ func _restaurar_resultados(r: Dictionary) -> void:
 				conv[int(k)] = orig[k]
 		dados[chave] = conv
 	for row in dados["rows"].values():
-		for k in ["id", "ni", "nf", "status"]:
+		# rug_iter_i/f (iterações do ajuste de rugosidade) entraram no motor 4.x
+		for k in ["id", "ni", "nf", "status", "rug_iter_i", "rug_iter_f"]:
 			if row.get(k) is float:
 				row[k] = int(row[k])
 	for l in dados.get("orc", {}).get("linhas", []):
 		if l.get("dec") is float:
 			l["dec"] = int(l["dec"])
+		if l.get("unidades") is float:
+			l["unidades"] = int(l["unidades"])
+	_limpar_filtros_obs()
 	results = dados
 	resultados_validos = bool(r.get("validos", false))
 	resultados_atuais = bool(r.get("atuais", false))
@@ -2604,7 +4020,7 @@ func _lembrar_recente(path: String) -> void:
 
 
 func _atualizar_recentes() -> void:
-	var pm: PopupMenu = menus["Arquivos recentes"]
+	var pm: PopupMenu = menus["Projetos recentes"]
 	pm.clear()
 	var rec: Array = opts.get("recentes", [])
 	for k in rec.size():
@@ -2615,20 +4031,244 @@ func _atualizar_recentes() -> void:
 
 
 func _ler_dxf(tipo: String) -> void:
-	pedir_arquivo("abrir", ["*.dxf ; Desenho DXF (ASCII)"], "", func(path):
-		var info := Dxf.ler(path)
-		if not bool(info["ok"]):
-			dlg.mensagem("Leitura de DXF", str(info["erro"]))
-			registro.aviso("Leitura de DXF falhou (%s): %s" % [path, str(info["erro"])])
+
+
+	_pedir_vetor(tipo)
+
+
+func _pedir_vetor(tipo: String) -> void:
+	pedir_arquivo("abrir", ["*.dxf ; Desenho DXF", "*.gpkg ; GeoPackage vetorial", "*.shp ; Shapefile"], "", func (path):
+		var ext: String = path.get_extension().to_lower()
+		if ext != "dxf":
+			var vector_info := Vetor.listar(path)
+			if not bool(vector_info.get("ok", false)):
+				dlg.mensagem("Importar camada", str(vector_info.get("erro", "Falha ao ler arquivo.")))
+				return
+			var titulos := {"topografia": "Curvas de nível - Seleção de camada", "ruas": "Arruamento / quadras - Seleção de camada",
+				"pontos": "Pontos cotados - Seleção de camada", "outras": "Outras - Seleção de camadas"}
+			dlg.abrir_layers(titulos.get(tipo, "Selecionar camada"), path, vector_info, [], func (sel): _preparar_importacao_vetorial(path, tipo, sel))
 			return
-		if info["layers"].is_empty():
+		var dxf_info := Dxf.ler(path)
+		if not bool(dxf_info["ok"]):
+			dlg.mensagem("Leitura de DXF", str(dxf_info["erro"]))
+			registro.aviso("Leitura de DXF falhou (%s): %s" % [path, str(dxf_info["erro"])])
+			return
+		if dxf_info["layers"].is_empty():
 			dlg.mensagem("Leitura de DXF", "Nenhuma entidade reconhecida (Line, Polyline, Lwpolyline, Arc, Circle, Text ou Point).")
-			registro.aviso("Leitura de DXF (%s): nenhuma entidade reconhecida." % path)
 			return
-		var titulos := {"topografia": "DXF Topografia - Seleção de Layers", "ruas": "DXF Ruas - Seleção de Layers", "pontos": "DXF Pontos Cotados - Seleção de Layers"}
+		var titulos := {"topografia": "DXF Topografia - Seleção de Layers", "ruas": "DXF Ruas - Seleção de Layers", "pontos": "DXF Pontos Cotados - Seleção de Layers", "outras": "DXF - Outras camadas para consulta"}
 		var prefs := {"topografia": ["CURVA", "NIVEL", "TOPO", "CN"], "ruas": ["QUADRA", "RUA", "LOTE", "VIARIO", "VIA", "MEIO"],
 			"pontos": ["PTCT", "PONTO", "COTA", "PT"]}
-		dlg.abrir_layers(titulos[tipo], path, info, prefs[tipo], func(sel): importar_dxf(path, tipo, sel)))
+		dlg.abrir_layers(titulos[tipo], path, dxf_info, prefs.get(tipo, []), func (sel): importar_outros_dxf(path, dxf_info, sel) if tipo == "outras" else importar_dxf(path, tipo, sel)))
+
+
+func _preparar_importacao_vetorial(path: String, tipo: String, sel: Dictionary) -> void:
+	if tipo in ["topografia", "pontos"]:
+		var campos: Array = ["Z da geometria"]
+		for camada in sel.keys():
+			var r := Vetor.ler(path, str(camada))
+			if not bool(r.get("ok", false)): continue
+			for feat in r.get("features", []):
+				var props: Dictionary = feat.get("properties", {})
+				for nome in props.keys():
+					if (props[nome] is int or props[nome] is float) and not campos.has(str(nome)):
+						campos.append(str(nome))
+		var preferred := ["cota", "z", "elevacao", "elevação", "altitude", "elevation", "nivel"]
+		var escolhido := 0
+		for i in campos.size():
+			if preferred.has(str(campos[i]).to_lower()): escolhido = i; break
+		if escolhido > 0:
+			var first := str(campos[0]); campos.remove_at(0); campos.insert(0, str(campos[escolhido - 1])); campos[escolhido] = first
+		if campos.size() > 1:
+			dlg.abrir_campo_elevacao(path, campos, func (campo): _importar_vetores(path, tipo, sel, campo))
+		else:
+			_importar_vetores(path, tipo, sel, "Z da geometria")
+	else:
+		_importar_vetores(path, tipo, sel)
+
+
+func _importar_vetores(path: String, tipo: String, sel: Dictionary, campo_elevacao := "Z da geometria") -> void:
+	var todos: Array = []
+	var falhas: Array = []
+	var camada_adicionada := false
+	for camada in sel.keys():
+		var r := Vetor.ler(path, str(camada))
+		if not bool(r.get("ok", false)):
+			falhas.append("%s: %s" % [camada, r.get("erro", "erro de leitura")]); continue
+		var crs_src := str(r.get("crs", ""))
+		var epsg_src := Gpkg.epsg(crs_src)
+		var epsg_proj := Gpkg.epsg(str(proj.get("referencia", {}).get("crs", "")))
+		if epsg_src > 0 and epsg_proj > 0 and epsg_src != epsg_proj:
+			falhas.append("%s: CRS EPSG:%d diferente do projeto EPSG:%d; reprojete a camada antes de importar." % [camada, epsg_src, epsg_proj]); continue
+		if tipo == "outras":
+			var externas: Array = proj.get("outras", [])
+			var ident := "%s | %s" % [path.get_file(), str(camada)]
+			var features: Array = r.get("features", [])
+			externas.append({"id": _novo_id_outra(), "nome": ident, "origem": path, "features": features})
+			proj["outras"] = externas
+			camada_adicionada = camada_adicionada or not features.is_empty()
+			continue
+		for feat in r.get("features", []):
+			var geom: Dictionary = feat.get("geometry", {})
+			var props: Dictionary = feat.get("properties", {})
+			match tipo:
+				"ruas":
+					for parte in _geometria_linhas(geom):
+						if parte.size() >= 2:
+							var linha := PackedVector2Array()
+							for xy in parte: linha.append(Vector2(float(xy[0]), float(xy[1])))
+							topo.ruas.append(linha)
+							camada_adicionada = true
+				"topografia":
+					var z := _valor_elevacao(feat, campo_elevacao)
+					if is_nan(z): continue
+					for parte in _geometria_linhas(geom):
+						if parte.size() >= 2:
+							var linha := PackedVector2Array()
+							for xy in parte: linha.append(Vector2(float(xy[0]), float(xy[1])))
+							todos.append({"z": z, "pts": linha})
+							camada_adicionada = true
+				"pontos":
+					if str(geom.get("type", "")) != "Point": continue
+					var xy: Array = geom.get("coordinates", [])
+					if xy.size() < 2: continue
+					var z := _valor_elevacao(feat, campo_elevacao)
+					if not is_nan(z):
+						todos.append(Vector3(float(xy[0]), float(xy[1]), z))
+						camada_adicionada = true
+	if tipo == "topografia" and not todos.is_empty():
+		var existing: Array = []
+		for c in topo.curvas: existing.append({"z": c["z"], "pts": c["pts"]})
+		existing.append_array(todos); topo.set_curvas(existing)
+		proj["topo"] = topo.to_dict(); _set_origem_topografia(path); opts["cota_modo"] = "int"
+	elif tipo == "pontos" and not todos.is_empty():
+		var pts: Array = topo.pontos.duplicate(); pts.append_array(todos); topo.set_pontos(pts)
+		proj["topo"] = topo.to_dict(); _set_origem_topografia(path)
+		if not topo.tem_curvas(): opts["cota_modo"] = "prx"
+	elif tipo == "ruas":
+		proj["topo"] = topo.to_dict()
+	if not falhas.is_empty():
+		dlg.mensagem("Importação vetorial", "\n".join(PackedStringArray(falhas)))
+	if tipo == "outras":
+		set_status("Camada(s) adicionada(s) em Outras; disponível(is) apenas para consulta.")
+		on_changed("cadastro")
+	elif tipo == "topografia" and not todos.is_empty():
+		set_status("Curvas de nível adicionadas. Elevações vieram do Z da geometria ou do atributo de cota/elevação.")
+		on_changed("topo")
+	elif tipo == "pontos" and not todos.is_empty():
+		set_status("%d ponto(s) cotado(s) adicionados." % todos.size()); on_changed("topo")
+	elif tipo == "ruas":
+		set_status("Arruamento / limites de quadras adicionados."); on_changed("topo")
+	else:
+		dlg.mensagem("Importação vetorial", "Não foram encontradas feições compatíveis. Curvas precisam de geometria linear e elevação; pontos cotados precisam de geometria Point e elevação.")
+	if camada_adicionada and proj.get("nodes", []).is_empty():
+		plan.ajuste_maximo()
+
+
+func importar_outros_dxf(path: String, info: Dictionary, sel: Dictionary) -> void:
+	var por_camada := {}
+	for ent in info.get("ents", []):
+		var ly := str(ent.get("layer", ""))
+		if not sel.has(ly): continue
+		var geom := {}
+		match str(ent.get("tipo", "")):
+			"POLY":
+				var coords: Array = []
+				for p in ent.get("pts", PackedVector2Array()): coords.append([p.x, p.y, float(ent.get("z", 0.0))])
+				if coords.size() >= 2: geom = {"type": "LineString", "coordinates": coords}
+			"POINT":
+				var p: Vector2 = ent.get("p", Vector2.ZERO)
+				geom = {"type": "Point", "coordinates": [p.x, p.y, float(ent.get("z", 0.0))]}
+			"TEXT":
+				var p: Vector2 = ent.get("p", Vector2.ZERO)
+				geom = {"type": "Point", "coordinates": [p.x, p.y, float(ent.get("z", 0.0))]}
+		if geom.is_empty(): continue
+		if not por_camada.has(ly): por_camada[ly] = []
+		por_camada[ly].append({"type": "Feature", "geometry": geom, "properties": {"layer": ly, "texto": str(ent.get("s", ""))}})
+	var externas: Array = proj.get("outras", [])
+	for ly in por_camada.keys():
+		externas.append({"id": _novo_id_outra(), "nome": "%s | %s" % [path.get_file(), ly], "origem": path, "features": por_camada[ly]})
+		proj["outras"] = externas
+	proj["outras"] = externas
+	on_changed("cadastro")
+	set_status("Camada(s) DXF adicionada(s) em Outras, somente para consulta.")
+
+
+func _novo_id_outra() -> String:
+	var usados := {}
+	for camada in proj.get("outras", []): usados[str(camada.get("id", ""))] = true
+	var base := "outra_%d" % Time.get_ticks_usec()
+	var ident := base; var sufixo := 2
+	while usados.has(ident):
+		ident = "%s_%d" % [base, sufixo]; sufixo += 1
+	return ident
+
+
+func _geometria_linhas(geom: Dictionary) -> Array:
+	var typ := str(geom.get("type", "")); var c = geom.get("coordinates", [])
+	if typ == "LineString": return [c]
+	if typ == "MultiLineString" or typ == "Polygon": return c
+	if typ == "MultiPolygon":
+		var out: Array = []; for poly in c: out.append_array(poly)
+		return out
+	return []
+
+
+func _valor_elevacao(feat: Dictionary, campo := "Z da geometria") -> float:
+	var g: Dictionary = feat.get("geometry", {})
+	var c = g.get("coordinates", [])
+	var ponto = null
+	if str(g.get("type", "")) == "Point": ponto = c
+	elif str(g.get("type", "")) == "LineString" and c is Array and not c.is_empty(): ponto = c[0]
+	elif str(g.get("type", "")) == "MultiLineString" and c is Array and not c.is_empty() and not c[0].is_empty(): ponto = c[0][0]
+	if campo == "Z da geometria": return float(ponto[2]) if ponto is Array and ponto.size() >= 3 else NAN
+	var props: Dictionary = feat.get("properties", {})
+	if campo != "" and (props.get(campo) is float or props.get(campo) is int): return float(props[campo])
+	return NAN
+
+
+func _set_origem_topografia(path: String) -> void:
+	var ref: Dictionary = proj.get("referencia", {})
+	ref["origem_topografia"] = path.get_file()
+	ref["data_topografia"] = Time.get_date_string_from_system()
+	proj["referencia"] = ref
+
+
+func importar_mde(path: String) -> Dictionary:
+	var raster = load("res://raster.gd").new()
+	var r: Dictionary = raster.abrir(path)
+	if not bool(r.get("ok", false)):
+		dlg.mensagem("Modelo Digital de Elevação", str(r.get("erro", "GeoTIFF inválido.")))
+		return r
+	var epsg_raster := int(r.get("crs_epsg", -1))
+	var epsg_projeto := Gpkg.epsg(str(proj.get("referencia", {}).get("crs", "")))
+	if epsg_raster > 0 and epsg_projeto > 0 and epsg_raster != epsg_projeto:
+		var erro_crs := "O CRS do MDE (EPSG:%d) difere do CRS do projeto (EPSG:%d). Reprojete o GeoTIFF para o CRS do projeto antes de importar." % [epsg_raster, epsg_projeto]
+		dlg.mensagem("CRS incompatível", erro_crs)
+		return {"ok": false, "erro": erro_crs}
+	topo.mde = raster
+	proj["mde"] = {"arquivo": path, "nome": path.get_file(), "largura": int(raster.largura), "altura": int(raster.altura), "geotransform": raster.geotransform}
+	_set_origem_topografia(path)
+	plan.ajuste_maximo()
+	set_status("MDE carregado: %s (%d × %d). Selecione MDE como fonte de cotas dos PVs." % [path.get_file(), raster.largura, raster.altura])
+	on_changed("topo")
+	return {"ok": true}
+
+
+func _carregar_mde_projeto() -> void:
+	topo.mde = null
+	var info: Dictionary = proj.get("mde", {})
+	var path := str(info.get("arquivo", ""))
+	if path == "": return
+	if not FileAccess.file_exists(path):
+		registro.aviso("O arquivo do MDE não foi encontrado: %s. Reimporte o GeoTIFF para usar suas cotas." % path)
+		return
+	var raster = load("res://raster.gd").new()
+	var r: Dictionary = raster.abrir(path)
+	if bool(r.get("ok", false)):
+		topo.mde = raster
+	else:
+		registro.aviso("Não foi possível restaurar o MDE %s: %s" % [path, r.get("erro", "falha de leitura")])
 
 
 ## Importa curvas, ruas ou pontos cotados dos layers escolhidos, com diagnóstico (T2-06).
@@ -2662,6 +4302,12 @@ func importar_dxf(path: String, tipo: String, sel: Dictionary) -> Dictionary:
 		var ref: Dictionary = proj["referencia"]
 		ref["origem_topografia"] = path.get_file()
 		ref["data_topografia"] = Time.get_date_string_from_system()
+	var dxf_com_dados: bool = (
+		(tipo == "topografia" and not r.get("curvas", []).is_empty())
+		or (tipo == "ruas" and not r.get("ruas", []).is_empty())
+		or (tipo == "pontos" and not r.get("pontos", []).is_empty()))
+	if dxf_com_dados:
+		_iniciar_serie_resultados_dxf(path)
 	proj["topo"] = topo.to_dict()
 	var avisos: Array = r["avisos"]
 	for a in avisos:
@@ -2691,7 +4337,7 @@ func _exportar_planilha() -> void:
 		set_status("Abra as planilhas (Ctrl+E) e escolha a aba a exportar.")
 		return
 	var sh: Array = SHEETS[sheets.current_tab]
-	if sh[0] in ["res", "orc"] and _avisar_bloqueio("planilha"):
+	if sh[0] in ["res", "orc", "orc_resumo"] and _avisar_bloqueio("planilha"):
 		return
 	pedir_arquivo("salvar", ["*.csv ; Planilha CSV (Excel / LibreOffice)", "*.xlsx ; Pasta de trabalho Excel", "*.html ; Arquivo HTML", "*.pdf ; PDF"],
 		"%s-%s.csv" % [_safe_name(), str(sh[0])], func(path): exportar_planilha_arquivo(str(sh[0]), path))
@@ -2739,7 +4385,7 @@ func _build_barra_planilhas() -> Control:
 
 func _exportar_planilha_fmt(f: String) -> void:
 	var sh: Array = SHEETS[sheets.current_tab]
-	if sh[0] in ["res", "orc"] and _avisar_bloqueio("planilha"):
+	if sh[0] in ["res", "orc", "orc_resumo"] and _avisar_bloqueio("planilha"):
 		return
 	pedir_arquivo("salvar", [FORMATOS_PLANILHA[f]], "%s-%s.%s" % [_safe_name(), str(sh[0]), f],
 		func(path): exportar_planilha_arquivo(str(sh[0]), path))
@@ -2754,14 +4400,18 @@ func exportar_todas_planilhas(path: String) -> Dictionary:
 	for i in SHEETS.size():
 		var key: String = SHEETS[i][0]
 		var titulo: String = SHEETS[i][1]
-		if key in ["res", "orc"] and bloq != "":
+		if key in ["res", "orc", "orc_resumo"] and bloq != "":
 			omitidas.append("%s (%s)" % [titulo, bloq])
 			continue
 		if key == "obs" and results.get("obs", []).is_empty():
 			omitidas.append("%s (sem observações)" % titulo)
 			continue
 		_refresh_sheet(i)
+		if key == "obs":
+			tables[key].set_rows(obs_cache)
 		abas.append({"nome": titulo, "dados": tables[key].dados(), "fixas": int(COLUNAS_FIXAS.get(key, 0))})
+		if key == "obs":
+			_filtrar_obs()
 	var info := info_rastreio()
 	if not omitidas.is_empty():
 		info["Planilhas não incluídas"] = "; ".join(PackedStringArray(omitidas))
@@ -2771,9 +4421,15 @@ func exportar_todas_planilhas(path: String) -> Dictionary:
 	if ok:
 		set_status("%d planilha(s) exportada(s) em %s%s" % [abas.size(), path.get_file(),
 			"  (não incluídas: %s)" % ", ".join(PackedStringArray(omitidas)) if not omitidas.is_empty() else ""])
+		_mensagem_arquivo("Exportação das planilhas", path,
+			"A exportação foi concluída com êxito (%d abas)." % abas.size(),
+			"Não foi possível exportar as planilhas.", true,
+			"Não incluídas: %s" % ", ".join(PackedStringArray(omitidas)) if not omitidas.is_empty() else "")
 	else:
 		registro.aviso("Falha ao gravar %s" % path)
-		dlg.mensagem("Exportação", "Não foi possível gravar %s." % path)
+		_mensagem_arquivo("Exportação das planilhas", path,
+			"Exportação concluída.", "Não foi possível exportar as planilhas.", false,
+			"Motivo: falha ao gravar o arquivo.")
 	return {"ok": ok, "abas": abas.map(func(a): return a["nome"]), "omitidas": omitidas}
 
 
@@ -2813,6 +4469,7 @@ func importar_rede_dxf(path: String, sel: Dictionary) -> Dictionary:
 		dlg.mensagem("Importação de rede (DXF)", erro)
 		registro.aviso("Importação de rede DXF (%s): %s" % [path.get_file(), erro.get_slice("\n", 0)])
 		return {"ok": false, "erro": erro, "avisos": r["avisos"]}
+	_iniciar_serie_resultados_dxf(path)
 	# coletores e nomes sem conflito com a rede já existente
 	var base_col := int(Net.coletor_novo(proj).substr(1)) - 1
 	var max_no := 0
@@ -2907,10 +4564,30 @@ func _imprimir() -> void:
 		set_status("Planta aberta no visualizador de imagens para impressão.")
 
 
+func _perguntar_salvar_ao_fechar() -> void:
+	close_dialog.dialog_text = "Deseja salvar o traçado antes de fechar?"
+	close_dialog.popup_centered()
+
+
+func _salvar_e_fechar() -> void:
+	if current_path != "":
+		if _save_to(current_path):
+			_finalizar_fechamento()
+		return
+	pedir_arquivo("salvar", ["*.oesg ; Projeto OpenEsg (padrão)", "*.gpkg ; Projeto GeoPackage", "*.esg ; Projeto ESG"],
+		_safe_name() + ".oesg", func (path):
+			if _save_to(path):
+				_finalizar_fechamento())
+
+
+func _finalizar_fechamento() -> void:
+	salvar_config()
+	get_tree().quit()
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		salvar_config()
-		get_tree().quit()
+		_perguntar_salvar_ao_fechar()
 
 
 # ------------------------------------------------------------------ aparência
@@ -3176,3 +4853,73 @@ func _apply_theme() -> void:
 	for b in tool_btns.values():
 		for ch in b.get_children():
 			ch.queue_redraw()
+
+
+
+func _verificar_rede() -> void:
+	var itens := preload("res://verificar_rede.gd").verificar(proj)
+	if itens.is_empty():
+		dlg.mensagem("Verificar rede", "Nenhuma ocorrência nas verificações de cadastro e geometria.")
+		return
+	var janela := AcceptDialog.new()
+	janela.title = "Verificar rede — %d ocorrência%s" % [itens.size(), "" if itens.size() == 1 else "s"]
+	janela.get_ok_button().text = "Fechar"
+	add_child(janela)
+	janela.visibility_changed.connect(func ():
+		if not janela.visible:
+			janela.queue_free())
+	var caixa := VBoxContainer.new()
+	janela.add_child(caixa)
+	var busca := LineEdit.new()
+	busca.placeholder_text = "Filtrar por nome, erro, aviso ou texto"
+	caixa.add_child(busca)
+	var lista := ItemList.new()
+	lista.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	caixa.add_child(lista)
+	var detalhe := TextEdit.new()
+	detalhe.editable = false
+	detalhe.custom_minimum_size.y = 78
+	detalhe.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	caixa.add_child(detalhe)
+	lista.item_selected.connect(func (idx): detalhe.text = lista.get_item_text(idx))
+	var dica := Label.new()
+	dica.text = "Duplo clique ou Enter para localizar ocorrências com referência na planta."
+	caixa.add_child(dica)
+	var preencher := func (filtro: String):
+		lista.clear()
+		detalhe.text = ""
+		for item in itens:
+			var texto: String = ("Erro — " if item.get("erro", false) else "Aviso — ") + item.texto
+			if filtro.is_empty() or texto.containsn(filtro):
+				var idx := lista.add_item(texto)
+				lista.set_item_metadata(idx, item)
+				lista.set_item_tooltip(idx, texto)
+				if item.get("erro", false):
+					lista.set_item_custom_fg_color(idx, Color("d44838"))
+		if lista.item_count > 0:
+			detalhe.text = lista.get_item_text(0)
+	preencher.call("")
+	busca.text_changed.connect(preencher)
+	lista.item_activated.connect(func (idx):
+		var item: Dictionary = lista.get_item_metadata(idx)
+		if not item.has("no") and not item.has("ids"):
+			dica.text = "Ocorrência geral sem localização associada."
+			return
+		janela.hide()
+		_mostrar("tracado")
+		if item.has("no"):
+			plan.centralizar(Net.pos(item.no))
+		else:
+			plan.localizar_trechos(item.ids)
+		set_status(item.texto))
+	janela.popup_centered_clamped(Vector2i(870, 430))
+
+
+func aplicar_edicao_rede(sim: Dictionary, acao: String) -> void:
+	for chave in ["nodes", "trechos", "ligacoes", "bacias"]:
+		if proj.has(chave):
+			proj[chave] = sim[chave]
+	plan.limpar_selecao()
+	plan.trechos_destaque.clear()
+	on_changed(acao)
+	set_status("Rede editada. Ctrl+Z desfaz a edição. Dimensione novamente com Ctrl+D.")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Executa os evals do DimEsgoto (EVALS.md + tests/PHASE-2-5.md).
+"""Executa os evals do OpenEsg (antigo DimEsgoto): EVALS.md + tests/PHASE-*.md.
 
 Uso (a partir da pasta setup/):
     python3 tests/run_tests.py              # fase a fase; para no portão da primeira fase com FAIL
@@ -16,10 +16,12 @@ Só usa a biblioteca padrão do Python + o Godot 4.4.
 import argparse
 import datetime
 import functools
+import glob
 import http.server
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -53,9 +55,12 @@ FASES = {
         ["T8-01", "T8-02", "T8-03", "T8-04", "T8-05", "T8-06", "T8-07", "T8-08", "T8-09", "T8-10", "T8-11"]),
     9: ("Fase 9 — atualização automática", ["test_fase9.gd"], [],
         ["T9-01", "T9-02", "T9-03", "T9-04", "T9-05", "T9-06", "T9-07", "T9-08"]),
+    10: ("Fase 10 — integração da versão 1.1 do engenheiro (OpenEsg 1.2.0)", ["test_fase10.gd"], [],
+         ["T10-01", "T10-02", "T10-03", "T10-04", "T10-05", "T10-06", "T10-07", "T10-08", "T10-09", "T10-10",
+          "T10-11", "T10-12"]),
 }
 # ID de regressão de cada fase: calculado pelo runner (nenhum FAIL nas fases anteriores nesta rodada)
-REGRESSAO = {5: "T5-09", 6: "T6-10", 7: "T7-05", 8: "T8-11", 9: "T9-08"}
+REGRESSAO = {5: "T5-09", 6: "T6-10", 7: "T7-05", 8: "T8-11", 9: "T9-08", 10: "T10-12"}
 ERROS_FATAIS = re.compile(r"SCRIPT ERROR|Parse Error|Program crashed|Segmentation fault|handle_crash", re.I)
 
 
@@ -120,14 +125,33 @@ def eval_000(godot):
     with tempfile.TemporaryDirectory() as xdg:
         rc, out = rodar(godot, ["--headless", "--quit-after", "300"], xdg, timeout=120)
         fatais = [l for l in out.splitlines() if ERROS_FATAIS.search(l)]
-        log = os.path.join(xdg, "godot", "app_userdata", "DimEsgoto", "logs", "dimesgoto.log")
+        # config/custom_user_dir_name="OpenEsg" (1.2.0): os dados ficam direto em $XDG_DATA_HOME/OpenEsg;
+        # o nome interno do registro (dimesgoto.log) foi mantido pela versão 1.1 do engenheiro
+        log = os.path.join(xdg, "OpenEsg", "logs", "dimesgoto.log")
         txt = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
         return [
             (rc == 0, "processo terminou com código %d" % rc),
             (not fatais, "sem SCRIPT ERROR / Parse Error / crash" + ("" if not fatais else ": " + fatais[0][:160])),
-            ("SESSÃO  DimEsgoto" in txt and "iniciada" in txt, "log de sessão gravado (dimesgoto.log)"),
+            ("SESSÃO  OpenEsg" in txt and "iniciada" in txt, "log de sessão gravado (OpenEsg/logs/dimesgoto.log)"),
             ("encerrada normalmente" in txt, "log registra encerramento normal"),
         ]
+
+
+def t10_abrir(godot):
+    """T10-03 (parte de processo): o executável abre o projeto passado em --abrir=arquivo
+    (o instalador da 1.1 associa os .oesg a isso). rede_tl_meio_v3.esg deixa marca no registro
+    ao abrir (nó convertido em PV)."""
+    projeto = os.path.join(TESTS, "fixtures", "rede_tl_meio_v3.esg")
+    with tempfile.TemporaryDirectory() as xdg:
+        rc, out = rodar(godot, ["--headless", "--quit-after", "300", "--", "--abrir=" + projeto], xdg, timeout=120)
+        log = os.path.join(xdg, "OpenEsg", "logs", "dimesgoto.log")
+        txt = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
+    fatais = [l for l in out.splitlines() if ERROS_FATAIS.search(l)]
+    return [
+        (rc == 0 and not fatais, "processo com --abrir terminou sem erro (código %d)" % rc),
+        (("Ao abrir %s" % projeto) in txt and "encerrada normalmente" in txt,
+         "--abrir=%s abre o projeto na inicialização (registro da sessão)" % os.path.basename(projeto)),
+    ]
 
 
 def eval_001(godot):
@@ -186,6 +210,11 @@ def decisoes():
     return [l.strip()[2:] for l in open(p, encoding="utf-8") if l.strip().startswith("- ")]
 
 
+def pastas_resultados():
+    """Pastas Resultados_<dxf> que o app cria ao ler um DXF num projeto novo (versão 1.1)."""
+    return set(glob.glob(os.path.join(TESTS, "fixtures", "Resultados_*")))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--todas", action="store_true")
@@ -197,6 +226,7 @@ def main():
         print("Godot 4 não encontrado (defina GODOT).")
         return 2
     srv, www = servidor_teste()
+    pastas_antes = pastas_resultados()
     tem_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and not a.sem_grafico
     anterior = ler_anterior()
     inicio = datetime.datetime.now()
@@ -212,6 +242,8 @@ def main():
         if fase == 0:
             resultados["EVAL-000"] = como_resultado(eval_000(godot))
             resultados["EVAL-001"] = como_resultado(eval_001(godot))
+        if fase == 10:
+            resultados["T10-03"] = como_resultado(t10_abrir(godot))
         lista = [(s, False) for s in scripts] + [(s, True) for s in graficos]
         for sc, grafico in lista:
             if not os.path.exists(os.path.join(TESTS, sc)):
@@ -254,6 +286,9 @@ def main():
                 resultados[i] = {"estado": "FAIL", "mensagem": "FALHA: teste não implementado/sem resultado", "dados": {}}
         if any(resultados[i]["estado"] == "FAIL" for i in ids) and not a.todas:
             bloqueado_em = rotulo.split(" — ")[0]
+    # as pastas de resultados criadas pelos testes ao ler os DXF das fixtures não ficam no repositório
+    for pasta in sorted(pastas_resultados() - pastas_antes):
+        shutil.rmtree(pasta, ignore_errors=True)
     # ------------------------------------------------------------ relatório
     print("\n%-9s %-5s %s" % ("ID", "", "RESUMO"))
     cont = {"PASS": [], "FAIL": [], "SKIP": []}

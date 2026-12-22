@@ -39,9 +39,15 @@ func _eval_101() -> void:
 	var id := "EVAL-101"
 	_abrir("rede_unica.esg")
 	var exp = JSON.parse_string(FileAccess.get_file_as_string(Lib.DIR.path_join("expected/rede_unica.json")))
+	# Motor 4.x (versão 1.1 do engenheiro): a NBR 9649 é aplicada pelo perfil de cálculo
+	# "NBR 9649" (ajuste_rug = 3, Manning com n = 0,013): a declividade mínima sai da fórmula
+	# I = 0,0055·Qi^-0,47 (Qi ≥ 1,5 l/s), arredondada para cima em 0,0001. A parte B confere a
+	# regra dos perfis antigos (0/1/2) com a mínima construtiva da fixture (0,0005).
+	m.proj["params"]["metodo"] = 0
+	m.proj["params"]["ajuste_rug"] = 3
 	var res: Dictionary = m.executar_calculo(false)
 	var r = T.linha(m, "T1")
-	T.dado(id, "entrada", "fixtures/rede_unica.esg (1 trecho de 100 m, terreno plano, Manning n=0,013 do banco teste-1)")
+	T.dado(id, "entrada", "fixtures/rede_unica.esg (1 trecho de 100 m, terreno plano), perfil NBR 9649 (Manning n=0,013)")
 	T.dado(id, "params", m.proj["params"])
 	T.dado(id, "meta", T.meta(m))
 	if not T.check(id, not r.is_empty(), "trecho calculado"):
@@ -58,14 +64,14 @@ func _eval_101() -> void:
 	T.check(id, int(r["d"]) == int(exp["d"]), "diâmetro comercial selecionado = %d mm (esperado %d, o mínimo)" % [int(r["d"]), int(exp["d"])])
 	var qi := maxf(float(r["qj_i"]), 1.5) / 1000.0
 	var qf := maxf(float(r["qj_f"]), 1.5) / 1000.0
+	var i_nbr := float(exp["i_nbr_referencia"])
+	var i_esperada: float = ceil(i_nbr * 10000.0 - 1e-6) / 10000.0
+	T.dado(id, "i_nbr_formula", i_nbr)
+	T.check(id, Lib.aprox(i, i_esperada, 1e-9),
+		"declividade %.4f = fórmula da NBR 9649 arredondada para cima (I=0,0055·Qi^-0,47 = %.6f → %.4f)" % [i, i_nbr, i_esperada])
 	var s_i := Lib.tensao(qi, d, i, n)
-	var s_menos := Lib.tensao(qi, d, i - 0.0001, n)
-	T.check(id, s_i >= 1.0 - 1e-6 and s_menos < 1.0,
-		"declividade %.4f é a mínima por tensão trativa: σ(I)=%.4f Pa ≥ 1 e σ(I−0,0001)=%.4f Pa < 1 (conferência independente)" % [i, s_i, s_menos])
-	T.dado(id, "i_nbr_formula", exp["i_nbr_referencia"])
-	T.check(id, absf(i - float(exp["i_nbr_referencia"])) / float(exp["i_nbr_referencia"]) < 0.15,
-		"declividade dentro de 15%% da fórmula da NBR 9649 (I=0,0055·Qi^-0,47 = %.4f)" % float(exp["i_nbr_referencia"]))
 	T.check(id, Lib.aprox(r["sigma"], s_i, 1e-6), "tensão trativa do motor %.6f Pa = conferência %.6f Pa (tol 1e-6)" % [r["sigma"], s_i])
+	T.check(id, s_i >= 1.0 - 1e-6, "declividade da fórmula atende à tensão trativa mínima: σ(I)=%.4f Pa ≥ 1 (conferência independente)" % s_i)
 	var yi := Lib.manning_yd(qi, d, i, n)
 	var yf := Lib.manning_yd(qf, d, i, n)
 	var vi := qi / float(Lib.secao(yi, d)["a"])
@@ -77,7 +83,19 @@ func _eval_101() -> void:
 	T.check(id, float(r["yd_f"]) <= 0.75, "lâmina final ≤ 0,75")
 	T.check(id, Lib.aprox(r["rec_m"], exp["rec_m"], 0.001) and float(r["rec_j"]) >= 1.35 - 0.001,
 		"recobrimento montante %.3f m (= 1,35 ± 0,001) e jusante %.3f m (≥ 1,35)" % [r["rec_m"], r["rec_j"]])
-	T.check(id, bool(res["ok"]) and str(res["luz"]) == "verde", "sem observações (luz %s)" % res["luz"])
+	var obs_a: String = T.obs_de(m, "T1").to_lower()
+	T.check(id, bool(res["ok"]) and not obs_a.contains("não atende") and int(r["status"]) == 0,
+		"sem pendência normativa no trecho (luz %s; observações: %s)" % [res["luz"], obs_a if obs_a != "" else "nenhuma"])
+	# B) perfis antigos: mínima construtiva configurada ≤ 0,00455 é adotada e a falta de
+	#    tensão trativa / de declividade da NBR vira advertência (regra do motor 4.x).
+	_abrir("rede_unica.esg")
+	res = m.executar_calculo(false)
+	r = T.linha(m, "T1")
+	var obs_b: String = T.obs_de(m, "T1").to_lower()
+	T.check(id, Lib.aprox(r["i"], float(m.proj["params"]["i_min_constr"]), 1e-9),
+		"perfil antigo: declividade = mínima construtiva configurada (%.4f; fixture %.4f)" % [float(r["i"]), float(m.proj["params"]["i_min_constr"])])
+	T.check(id, obs_b.contains("tensão trativa mínima") and obs_b.contains("declividade mínima da nbr 9649") and int(r["status"]) == 1
+		and str(res["luz"]) == "amarela", "perfil antigo: advertências de tensão trativa e de declividade da NBR 9649 (luz %s)" % res["luz"])
 
 
 # ------------------------------------------------------------------ EVAL-103
@@ -134,6 +152,8 @@ func _p_tensao(t: Dictionary) -> void:
 
 
 func _p_lamina(t: Dictionary) -> void:
+	# TL não admite vazão pontual (motor 4.x): o nó de montante vira PV para receber a carga
+	Net.achar_no(m.proj, "1")["tipo"] = "PV"
 	t["fixa_d"] = true
 	t["d"] = 150.0
 	Net.achar_no(m.proj, "1")["qp_f"] = 40.0
@@ -295,14 +315,7 @@ func _eval_107() -> void:
 				if str(a["uso"]) == "Terminal de limpeza" and absf(float(a["d"]) - dout) < 0.5:
 					custo += float(a["custo"])
 					n_aces += 1
-		if not outs.is_empty():
-			for u in lig["inc"].get(nid, []):
-				var du := float(res["rows"][u]["d"])
-				var dj := float(res["rows"][outs[0]]["d"])
-				if du < dj - 0.5:
-					for rd in db["reducoes"]:
-						if absf(float(rd["d1"]) - dj) < 0.5 and absf(float(rd["d2"]) - du) < 0.5:
-							custo += float(rd["custo"])
+		# reduções saíram do orçamento na versão 1.1 do engenheiro (não há mais esse item)
 	var q := func(desc: String) -> float:
 		for l in orc["linhas"]:
 			if str(l.get("desc", "")).begins_with(desc):
@@ -317,12 +330,18 @@ func _eval_107() -> void:
 	T.dado(id, "independente", {"l_tubos": l_tot, "n_pv": n_pv, "prof_pv": prof_pv, "area_pav": area_pav, "area_esc": area_esc,
 		"escavacao": escav, "reaterro": reat, "acessorios": n_aces, "total": custo})
 	T.dado(id, "app", {"total": orc["total"], "escavacao": orc["escavacao"], "reaterro": orc["reaterro"]})
-	T.check(id, Lib.aprox(soma.call("PVC"), l_tot, 1e-6), "comprimento de tubos %.3f m (independente %.3f)" % [soma.call("PVC"), l_tot])
-	var n_pv_app := 0.0
+	# versão 1.1: fornecimento e assentamento em linhas separadas; PVs e similares em metros de
+	# profundidade com o número de unidades no próprio item
+	T.check(id, Lib.aprox(soma.call("Fornecimento de tubo"), l_tot, 1e-6) and Lib.aprox(soma.call("Assentamento de tubo"), l_tot, 1e-6),
+		"comprimento de tubos %.3f m fornecido e %.3f m assentado (independente %.3f)" % [soma.call("Fornecimento de tubo"), soma.call("Assentamento de tubo"), l_tot])
+	var n_pv_app := 0
+	var prof_app := 0.0
 	for l in orc["linhas"]:
-		if str(l.get("un", "")) == "un" and str(l.get("desc", "")).contains("prof. total"):
-			n_pv_app += float(l["q"])
-	T.check(id, int(n_pv_app) == n_pv, "quantidade de PVs e similares %d (independente %d)" % [int(n_pv_app), n_pv])
+		if str(l.get("tipo", "")) == "item" and l.has("unidades"):
+			n_pv_app += int(l["unidades"])
+			prof_app += float(l.get("q", 0.0))
+	T.check(id, n_pv_app == n_pv and Lib.aprox(prof_app, prof_pv, 1e-6),
+		"quantidade de PVs e similares %d com %.3f m de profundidade (independente %d / %.3f m)" % [n_pv_app, prof_app, n_pv, prof_pv])
 	T.check(id, Lib.aprox(orc["escavacao"], escav, 1e-6) and Lib.aprox(orc["reaterro"], reat, 1e-6),
 		"escavação %.4f m³ e reaterro %.4f m³ (independente %.4f / %.4f)" % [orc["escavacao"], orc["reaterro"], escav, reat])
 	T.check(id, Lib.aprox(soma.call("Asfáltico") + soma.call("Sem revestimento") + soma.call("Paralelep"), area_pav, 1e-6),

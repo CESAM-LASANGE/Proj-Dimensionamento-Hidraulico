@@ -4,6 +4,8 @@ Comece toda sessão lendo este arquivo e termine atualizando. Uma linha por tare
 
 ## Estado
 
+- **22/12/2026: a onda B foi respondida pela versão 1.1 do engenheiro** (instalador OpenEsg 1.1), integrada como OpenEsg 1.2.0. T8-06, T8-07, T8-09 e T8-10 viraram testes e passam. As respostas valeram como estão no código dele: materiais sem marca, numeração 1-1, Ctrl+R, projeto `.oesg` e `.gpkg`. A planta preliminar virou a exportação única da planta. A continuação está em [tests/PHASE-10.md](../../tests/PHASE-10.md) e na seção Fase 10 de [tests/DECISOES.md](../../tests/DECISOES.md). Suíte: 88 PASS, 0 FAIL, 0 SKIP. O texto abaixo é o estado de 17/11.
+
 - Fase atual: **onda A concluída** (17/11/2026): F0.1, A2, A3, A4, A1, A5, A6 e A7. **U1 (atualização automática, fase 9) concluída**; versão de teste 0.3.0-alpha.1 gerada e assinada.
 - Próxima tarefa: **onda B**, que depende das respostas do chefe (Q1 a Q9). Sem resposta, nada da onda B começa.
 - Suíte completa: **72 PASS, 0 FAIL, 4 SKIP** (T8-06, T8-07 parcial, T8-09 e T8-10), sem falhas novas e sem regressões (0.3.0-alpha.1, com o T9-07 conferindo o pacote). Ensaio exportado: 8/8.

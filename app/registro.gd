@@ -1,7 +1,7 @@
 extends Node
 ## Registro de erros e rastreio do DimEsgoto.
 ##
-## Onde fica: user://logs  (Linux: ~/.local/share/godot/app_userdata/DimEsgoto/logs)
+## Onde fica: user://logs  (Windows: %APPDATA%\OpenEsg\logs; Linux: ~/.local/share/OpenEsg/logs)
 ##   • dimesgoto.log ...... registro do app: sessões, ações do usuário, erros com rastreio
 ##   • godot.log (+ antigos)  registro do motor Godot (rotação automática, 5 arquivos)
 ##

@@ -424,7 +424,15 @@ func _t607() -> void:
 	var x := Report.ler_xlsx(arq)
 	var wb: String = x.get("xl/workbook.xml", "")
 	var faltam: Array = []
-	for nome in ["Plan. Trechos", "Plan. Nós", "Plan. Dimens.", "Plan. Quant.", "Resultados", "Orçamento", "Info"]:
+	# todas as planilhas da tela (a versão 1.1 separou "Orçamento detalhado", "Resumo do orçamento"
+	# e "Observações") + a aba Info
+	# (Observações só entra quando há observações; senão vai para a lista de omitidas)
+	var sem_obs: bool = m.results.get("obs", []).is_empty()
+	for nome in m.SHEETS.map(func(sh): return sh[1]) + ["Info"]:
+		if nome == "Observações" and sem_obs:
+			if not str(r.get("omitidas", [])).contains("Observações (sem observações)"):
+				faltam.append("Observações (nem exportada nem listada como omitida)")
+			continue
 		if not wb.contains("name=\"%s\"" % nome):
 			faltam.append(nome)
 	T.check(id, bool(r["ok"]) and faltam.is_empty(), "pasta de trabalho com uma aba por planilha (faltando: %s)" % (", ".join(PackedStringArray(faltam)) if not faltam.is_empty() else "nenhuma"))
@@ -454,7 +462,8 @@ func _t607() -> void:
 	for f in x2.keys():
 		if str(x2[f]).contains("Planilhas não incluídas"):
 			info2 = f
-	T.check(id, bool(r2["ok"]) and not wb2.contains("name=\"Resultados\"") and not wb2.contains("name=\"Orçamento\"") and info2 != "",
+	T.check(id, bool(r2["ok"]) and not wb2.contains("name=\"Resultados\"") and not wb2.contains("name=\"Orçamento detalhado\"")
+		and not wb2.contains("name=\"Resumo do orçamento\"") and info2 != "",
 		"com resultado desatualizado, Resultados e Orçamento ficam de fora e a aba Info diz por quê")
 	m.executar_calculo(false)
 	await _frames(1)

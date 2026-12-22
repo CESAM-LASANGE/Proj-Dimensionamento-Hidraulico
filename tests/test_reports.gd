@@ -172,7 +172,7 @@ func _t402() -> void:
 	m.exportar_memorial(arq)
 	var t := _ler(arq)
 	var campos := {"projeto": "Projeto:      Rede coletora", "responsável": "Responsável:  Eng. Responsável", "local": "Local:        Bairro Exemplo",
-		"versão do aplicativo": "Aplicativo:   DimEsgoto " + str(m.VERSAO), "versão/configuração normativa": "Norma:        ABNT NBR 9649", "data": "Data:",
+		"versão do aplicativo": "Aplicativo:   %s %s" % [m.APP_NAME, m.VERSAO], "versão/configuração normativa": "Norma:        ABNT NBR 9649", "data": "Data:",
 		"parâmetros de início e fim de plano": "Início de plano     Fim de plano", "método hidráulico": "Método de cálculo:",
 		"rugosidade": "Rugosidade por material", "banco utilizado": "Banco:", "resultados por trecho": "PLANILHA DE DIMENSIONAMENTO",
 		"observações": "OBSERVAÇÕES", "quantitativos": "Volume de escavação", "orçamento": "TOTAL (R$)"}
@@ -252,7 +252,8 @@ func _t404() -> void:
 	for e in lido["ents"]:
 		if str(e["layer"]) == "SETAS":
 			setas += 1
-		if str(e["layer"]) == "REDE_EXISTENTE":
+		# versão 1.1: o trecho dimensionado vai para o layer da situação com o DN (REDE_EXISTENTE_DN150)
+		if str(e["layer"]) == "REDE_EXISTENTE_DN%d" % int(m.results["rows"][int(t2["id"])]["d"]):
 			exist += 1
 		if str(e["tipo"]) == "TEXT":
 			if str(e["layer"]) == "TEXTO_TRECHO":
@@ -274,7 +275,7 @@ func _t404() -> void:
 				i_ok += 1
 				break
 	T.check(id, d_ok == n_tr and i_ok == n_tr, "diâmetro e declividade de cada trecho anotados (%d de %d)" % [d_ok, n_tr])
-	T.check(id, exist == 1, "o trecho \"Rede Existente\" está no layer REDE_EXISTENTE (%d entidade)" % exist)
+	T.check(id, exist == 1, "o trecho \"Rede Existente\" está no layer REDE_EXISTENTE_DN%d (%d entidade)" % [int(m.results["rows"][int(t2["id"])]["d"]), exist])
 	t2["situacao"] = "Rede Projetada"
 	m.executar_calculo(false)
 
@@ -386,13 +387,20 @@ func _t407() -> void:
 		var n0: int = m.registro.erros.size()
 		var pre: String = T.tmp("bloq_%s_" % caso)
 		var rs := [m.exportar_memorial(pre + "memorial.txt"), m.exportar_planilha_arquivo("orc", pre + "orc.csv"),
-			m.exportar_planilha_arquivo("res", pre + "res.xlsx"), m.exportar_planta(pre + "planta.dxf")]
+			m.exportar_planilha_arquivo("res", pre + "res.xlsx")]
 		var nenhum := true
 		var motivos := true
 		for r in rs:
 			nenhum = nenhum and not bool(r["ok"])
 			motivos = motivos and str(r.get("motivo", "")).contains("bloqueada")
 		var arquivos := FileAccess.file_exists(pre + "memorial.txt") or FileAccess.file_exists(pre + "orc.csv") \
-			or FileAccess.file_exists(pre + "res.xlsx") or FileAccess.file_exists(pre + "planta.dxf")
-		T.check(id, nenhum and not arquivos, "%s: memorial final, orçamento, resultados e planta DXF NÃO exportados" % caso)
+			or FileAccess.file_exists(pre + "res.xlsx")
+		T.check(id, nenhum and not arquivos, "%s: memorial final, orçamento e resultados NÃO exportados" % caso)
 		T.check(id, motivos and m.registro.erros.size() > n0, "%s: motivo informado e registrado (%s)" % [caso, str(rs[0].get("motivo", "")).left(110)])
+		# versão 1.1: a planta sem resultado aprovado sai só com o traçado — sem diâmetros, sem
+		# identificador de resultado e com a nota de que não é planta final (EVAL-104)
+		var rp: Dictionary = m.exportar_planta(pre + "planta.dxf")
+		var dxf := _ler(pre + "planta.dxf")
+		T.check(id, bool(rp["ok"]) and not bool(rp["com_resultados"]) and dxf.contains(m.NOTA_TRACADO) and not dxf.contains("_DN")
+			and not dxf.contains("%%c") and not dxf.contains(m.identificador()),
+			"%s: planta DXF só com o traçado (sem DN, sem identificador, com a nota \"%s\")" % [caso, m.NOTA_TRACADO.left(30)])

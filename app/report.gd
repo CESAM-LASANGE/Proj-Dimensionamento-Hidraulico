@@ -46,12 +46,19 @@ static func memorial(proj: Dictionary, res: Dictionary, app: String, extra := {}
 	s += "   K1 ..................................... %15s %16s\n" % ["—", _br(p["k1"], 2)]
 	s += "   K2 ..................................... %15s %16s\n\n" % [_br(p["k2_ini"], 2), _br(p["k2_fin"], 2)]
 	s += "2. DADOS GERAIS E CRITÉRIOS\n"
-	s += "   Vazão mínima %s l/s  •  Diâmetro mínimo %s mm  •  Infiltração %s l/s/km\n" % [_br(p["q_min"], 2), _br(p["d_min"], 0), _br(p["infiltracao"], 3)]
+	s += "   Vazão mínima informada %s l/s  •  Diâmetro mínimo %s mm  •  Infiltração %s l/s/km\n" % [_br(p["q_min"], 2), _br(p["d_min"], 0), _br(p["infiltracao"], 3)]
 	s += "   Recobrimento mínimo %s m  •  Profundidade máxima %s m  •  Distância máx. entre PVs %s m\n" % [_br(p["recob_min"], 2), _br(p["prof_max"], 2), _br(p["dist_max_pv"], 1)]
 	s += "   Tensão trativa mínima %s Pa  •  Velocidade máxima %s m/s  •  Degrau mín./máx. %s / %s m\n" % [_br(p["tensao_min"], 2), _br(p["v_max"], 2), _br(p["degrau_min"], 2), _br(p["degrau_max"], 2)]
-	s += "   Declividade mínima construtiva %s m/m\n" % _br(p["i_min_constr"], 4)
+	s += "   Declividade mínima manual configurada %s m/m\n" % _br(p["i_min_constr"], 5)
+	if int(p.get("ajuste_rug", 0)) == 3:
+		s += "   Perfil aplicado: NBR 9649; n=0,013; tensão mínima=1,0 Pa; Imin=0,0055 x Qi^(-0,47), Qi em L/s.\n"
+	elif int(p.get("ajuste_rug", 0)) == 4:
+		s += "   Perfil aplicado: NBR 14486:2000; tubos PVC; n=0,010; tensão mínima=0,6 Pa; Imin=0,0035 x Qi^(-0,47), Qi em L/s.\n"
+	else:
+		s += "   Perfil aplicado: manual; parâmetros informados pelo projetista.\n"
+	s += "   Trechos marcados como Interceptor usam Manning n=0,013, Imin e tensão trativa da NBR 12207:2016, independentemente do método e do ajuste geral.\n"
 	s += "   Método de cálculo: %s  •  Ajuste de rugosidade: %s\n" % [["Manning", "Fórmula Universal"][int(p["metodo"])],
-		["inferior (otimista)", "superior (pessimista)", "valor do banco de dados"][int(p["ajuste_rug"])]]
+		["inferior (otimista)", "superior (pessimista)", "valor do banco de dados", "NBR 9649 (Manning n = 0,013)", "NBR 14486:2000 (Manning n = 0,010)"][int(p.get("ajuste_rug", 0))]]
 	s += "   Cotas intermediárias: %s  •  Rede 100%% plástico: %s  •  Escoramento automático: %s\n\n" % [
 		["somente cotas de PVs", "curvas de nível", "pontos cotados"][int(p["cotas_interm"])],
 		"sim" if bool(p["rede_plastica"]) else "não", "sim" if bool(p["escoramento_auto"]) else "não"]
@@ -91,7 +98,11 @@ static func memorial(proj: Dictionary, res: Dictionary, app: String, extra := {}
 	if obs.is_empty():
 		s += "   Nenhuma restrição encontrada.\n"
 	for o in obs:
-		s += "   %-8s %s\n" % [str(o[0]), str(o[1])]
+		var detalhe: Dictionary = o[2] if o.size() > 2 and o[2] is Dictionary else {}
+		var prefixo := "[%s • %s] " % [detalhe.gravidade, detalhe.tipo] if not detalhe.is_empty() else ""
+		s += "   %-8s %s%s\n" % [str(o[0]), prefixo, str(o[1])]
+		if detalhe.get("calculado", "") != "" or detalhe.get("limite", "") != "":
+			s += "            Calculado: %s   Limite: %s\n" % [detalhe.get("calculado", ""), detalhe.get("limite", "")]
 	s += "\n6. ORÇAMENTO E QUANTITATIVOS\n"
 	var orc: Dictionary = res.get("orc", {})
 	for l in orc.get("linhas", []):
@@ -104,6 +115,8 @@ static func memorial(proj: Dictionary, res: Dictionary, app: String, extra := {}
 				s += "      %-58s %12s %-3s %14s\n" % [str(l["desc"]), q, str(l.get("un", "")), tot]
 			"total":
 				s += "      %-58s %31s\n" % ["TOTAL (R$)", _br(l["total"], 2)]
+	s += "\n   Volume de escavação total ........ %s m³\n" % _br(float(orc.get("escavacao", 0.0)), 2)
+	s += "   Volume total de reaterro .......... %s m³\n" % _br(float(orc.get("reaterro", 0.0)), 2)
 	s += "\n   Preços de referência do banco de itens de custo; atualize-os para valores reais.\n"
 	return s
 
@@ -143,6 +156,23 @@ static func html(titulo: String, dados: Array, subtitulo := "", rodape := "") ->
 	s += "</table><p>Separador decimal: vírgula. %s</p></body></html>\n" % rodape.xml_escape()
 	return s
 
+
+
+
+static func observacoes_pdf(dados: Array) -> Array:
+	var linhas := []
+	for idx in dados.size():
+		var texto := " | ".join(PackedStringArray(dados[idx])).replace("\n", " ")
+		while texto.length() > 155:
+			var fim := texto.left(155).rfind(" ")
+			if fim < 1:
+				fim = 155
+			linhas.append(texto.left(fim))
+			texto = texto.substr(fim).strip_edges()
+		linhas.append(texto)
+		if idx == 0:
+			linhas.append("-".repeat(155))
+	return linhas
 
 ## Tabela em texto de largura fixa (para PDF e listagens).
 static func tabela_texto(dados: Array, max_col := 34) -> Array:
@@ -357,16 +387,20 @@ static func pdf(titulo: String, linhas: Array) -> PackedByteArray:
 # ------------------------------------------------------------------ DXF da planta
 
 static func dxf_planta(proj: Dictionary, res: Dictionary, topo, opts: Dictionary, db: Dictionary, identificador := "", nota := "") -> String:
+	var com_resultados := not res.is_empty()
 	var esc := maxf(float(opts.get("exp_escala", 1000.0)), 1.0)
 	var h := 0.0025 * esc
 	var rr := 0.0018 * esc
 	var w := Dxf.Escritor.new()
-	if identificador != "":
-		w.comentario("DimEsgoto - identificador do resultado " + identificador)
+	if com_resultados and identificador != "":
+		w.comentario("OpenEsg - identificador do resultado " + identificador)
+	if not com_resultados:
+		w.comentario("PLANTA DO TRACADO - SEM RESULTADOS HIDRAULICOS")
 	# todos os layers padrão existem mesmo vazios
 	for sit in Db.nomes(db, "situacoes"):
 		w.layer(Dxf.nome_layer(sit), 3 if sit.to_lower().contains("exist") else 5)
-	for par in [["PV", 7], ["TEXTO_PV", 5], ["COTAS_PV", 1], ["TEXTO_TRECHO", 1], ["SETAS", 1], ["RUAS", 8],
+	for par in [["PV", 7], ["TEXTO_PV", 5], ["COTAS_PV", 1], ["COTAS_COLETORES", 1], ["LINHAS_CHAMADA", 1],
+			["TEXTO_TRECHO", 1], ["SETAS", 1], ["RUAS", 8],
 			["CURVAS_PRINCIPAIS", 30], ["CURVAS_SECUNDARIAS", 2], ["PONTOS_COTADOS", 4], ["MALHA", 9], ["MARGEM", 6], ["LEGENDA", 7],
 			["INTERFERENCIAS", 140]]:
 		w.layer(par[0], par[1])
@@ -383,9 +417,14 @@ static func dxf_planta(proj: Dictionary, res: Dictionary, topo, opts: Dictionary
 			var b = nodes.get(int(t["nf"]))
 			if a == null or b == null:
 				continue
-			var ly := Dxf.nome_layer(str(t.get("situacao", "Rede Projetada")))
+			var r = rows.get(int(t["id"]))
+			var situacao := Dxf.nome_layer(str(t.get("situacao", "Rede Projetada")))
+			var ly := situacao
+
+			if r != null:
+				ly += "_DN%d" % int(r["d"])
 			if not w.layers.has(ly):
-				w.layer(ly, 5)
+				w.layer(ly, int(w.layers.get(situacao, 5)))
 			var pa := Net.pos(a)
 			var pb := Net.pos(b)
 			var dir := (pb - pa).normalized()
@@ -400,13 +439,22 @@ static func dxf_planta(proj: Dictionary, res: Dictionary, topo, opts: Dictionary
 			var ang_t := ang
 			if ang_t > 90.0 or ang_t < -90.0:
 				ang_t += 180.0
-			var r = rows.get(int(t["id"]))
 			var l := Net.comprimento(nodes, t)
 			var s1 := "%s-%s" % [str(t["nome"]), _br(l, 2)]
-			var s2 := "ø%d %s" % [int(r["d"]), _br(r["i"], 4)] if r != null else ""
+			var s2 := "ø%d i=%s m/m" % [int(r["d"]), _br(r["i"], 4)] if r != null else ""
 			w.texto("TEXTO_TRECHO", mid + nrm * h * 1.6 + dir * h * 2.0, h * 0.8, s1, ang_t, 1)
 			if s2 != "":
 				w.texto("TEXTO_TRECHO", mid - nrm * h * 2.4 + dir * h * 2.0, h * 0.8, s2, ang_t, 1)
+			if r != null:
+
+				var cm := pa.lerp(pb, 0.22) - nrm * h * 4.2
+				var cj := pa.lerp(pb, 0.78) - nrm * h * 4.2
+				if pa.distance_to(pb) < h * 12.0:
+					cj -= nrm * h * 1.5
+				w.texto("COTAS_COLETORES", cm, h * 0.65, "CCm=" + _br(r["cc_m"], 3), ang_t, 1)
+				w.texto("COTAS_COLETORES", cj, h * 0.65, "CCj=" + _br(r["cc_j"], 3), ang_t, 1)
+				w.linha("LINHAS_CHAMADA", pa + dir * rr, cm + nrm * h * 0.9)
+				w.linha("LINHAS_CHAMADA", pb - dir * rr, cj + nrm * h * 0.9)
 		for n in proj["nodes"]:
 			var p := Net.pos(n)
 			var nr = rnodes.get(int(n["id"]))
@@ -417,22 +465,25 @@ static func dxf_planta(proj: Dictionary, res: Dictionary, topo, opts: Dictionary
 				w.circulo("PV", p, rr * 0.45)
 			else:
 				w.circulo("PV", p, rr)
+				if tipo == "TP":
+					w.linha("PV", p - Vector2(rr, 0), p + Vector2(rr, 0))
 				if tipo in ["CP", "PI"]:
 					w.linha("PV", p + Vector2(-rr, -rr) * 0.7, p + Vector2(rr, rr) * 0.7)
 					w.linha("PV", p + Vector2(-rr, rr) * 0.7, p + Vector2(rr, -rr) * 0.7)
-				elif tipo == "TP":
-					w.circulo("PV", p, rr * 0.5)
-			var sig := str(Db.pv(db, tipo)["sigla_imp"])
+			var sig := Db.rotulo_no(nr) if nr != null and (bool(nr.get("degrau", false)) or bool(nr.get("tq", false))) else str(Db.pv(db, tipo)["sigla_imp"])
 			var dn := ""
 			for t in proj["trechos"]:
 				if int(t["ni"]) == int(n["id"]) and rows.has(int(t["id"])):
 					dn = "%d " % int(rows[int(t["id"])]["d"])
 			var base := p + Vector2(rr * 1.6, rr * 1.2)
+			var chamada := base + Vector2(0, h * 0.1)
+			var raio := rr * 0.45 if tipo == "TL" else rr
+			w.linha("LINHAS_CHAMADA", p + (chamada - p).normalized() * raio, chamada)
 			w.texto("TEXTO_PV", base + Vector2(h * 6.5, -h * 0.4), h, "%s%s-%s" % [dn, sig, str(n["nome"])])
 			w.texto("COTAS_PV", base + Vector2(0, h * 0.25), h * 0.8, _br(n["ct"], 3))
 			if nr != null and float(nr["cc_min"]) < INF:
 				w.texto("COTAS_PV", base - Vector2(0, h * 1.05), h * 0.8, _br(nr["cc_min"], 3))
-				w.linha("COTAS_PV", base + Vector2(0, h * 0.1), base + Vector2(h * 5.8, h * 0.1))
+				w.linha("LINHAS_CHAMADA", chamada, base + Vector2(h * 5.8, h * 0.1))
 	if bool(opts.get("exp_ruas", true)):
 		w.layer("RUAS", 8)
 		for rua in topo.ruas:
@@ -466,6 +517,8 @@ static func dxf_planta(proj: Dictionary, res: Dictionary, topo, opts: Dictionary
 		w.poli("MARGEM", PackedVector2Array([r0, Vector2(r1.x, r0.y), r1, Vector2(r0.x, r1.y), r0]))
 	# legenda: escala, norte, símbolos e identificador
 	var lg := Vector2(r1.x + h * 4.0, r1.y)
+	if not com_resultados:
+		w.texto("LEGENDA", lg + Vector2(0, h * 2.5), h * 0.8, "PLANTA DO TRACADO - SEM RESULTADOS HIDRAULICOS")
 	w.texto("LEGENDA", lg, h * 1.4, "ESCALA 1:%d" % int(esc))
 	w.texto("LEGENDA", lg - Vector2(0, h * 2.2), h * 0.8, "Unidades: metros • %s" % Net.referencia_texto(proj))
 	var nb := lg + Vector2(h * 3.0, -h * 9.0)
@@ -473,32 +526,29 @@ static func dxf_planta(proj: Dictionary, res: Dictionary, topo, opts: Dictionary
 	w.texto("LEGENDA", nb + Vector2(-h * 0.4, h * 3.0), h * 1.2, "N")
 	var ly0 := lg - Vector2(0, h * 16.0)
 	w.texto("LEGENDA", ly0, h, "LEGENDA")
-	var itens := [["PV", "Poço de visita"], ["TL", "Terminal de limpeza"], ["TQ", "PV com tubo de queda"], ["SETA", "Sentido do escoamento"],
-		["TXT", "Trecho-extensão / %%c diâmetro declividade"]]
-	for n in proj["nodes"]:
-		if str(n["tipo"]) == "TP":
-			itens.insert(2, ["TP", "TIL de passagem"])
-			break
+	var itens := [["TP", "TIL de passagem (TIL-P)"], ["PV", "Poço de visita"], ["TL", "Terminal de limpeza"], ["TQ", "PV com tubo de queda"], ["SETA", "Sentido do escoamento"],
+		["TXT", "Trecho-extensão / %%c diâmetro (mm), i (m/m)" if com_resultados else "Trecho-extensão"],
+		["COTAS", "CCm/CCj: cotas do coletor a montante/jusante (m)" if com_resultados else "Cotas do terreno (m)"]]
 	for i in itens.size():
 		var py := ly0 - Vector2(0, h * 2.0 * (i + 1))
 		match str(itens[i][0]):
+			"TP":
+				w.circulo("LEGENDA", py + Vector2(h, h * 0.4), rr)
+				w.linha("LEGENDA", py + Vector2(h - rr, h * 0.4), py + Vector2(h + rr, h * 0.4))
 			"PV":
 				w.circulo("LEGENDA", py + Vector2(h, h * 0.4), rr)
 			"TL":
 				w.circulo("LEGENDA", py + Vector2(h, h * 0.4), rr * 0.45)
-			"TP":
-				w.circulo("LEGENDA", py + Vector2(h, h * 0.4), rr)
-				w.circulo("LEGENDA", py + Vector2(h, h * 0.4), rr * 0.5)
 			"TQ":
 				w.circulo("LEGENDA", py + Vector2(h, h * 0.4), rr)
 				w.linha("LEGENDA", py + Vector2(h, h * 0.4 - rr), py + Vector2(h, h * 0.4 + rr))
 			"SETA":
 				w.poli("LEGENDA", PackedVector2Array([py + Vector2(0, h * 0.4), py + Vector2(h * 2, h * 0.4)]))
 		w.texto("LEGENDA", py + Vector2(h * 3.0, 0), h * 0.8, str(itens[i][1]))
-	if identificador != "":
-		w.texto("LEGENDA", ly0 - Vector2(0, h * 14.0), h * 0.7, "Identificador do resultado: " + identificador)
+	if com_resultados and identificador != "":
+		w.texto("LEGENDA", ly0 - Vector2(0, h * 16.0), h * 0.7, "Identificador do resultado: " + identificador)
 	if nota != "":
-		w.texto("LEGENDA", ly0 - Vector2(0, h * (15.5 if identificador != "" else 14.0)), h * 0.9, nota)
+		w.texto("LEGENDA", ly0 - Vector2(0, h * (17.5 if com_resultados and identificador != "" else 16.0)), h * 0.9, nota)
 	if bool(opts.get("exp_pontos", true)) and topo.pontos.size() > 0:
 		w.layer("PONTOS_COTADOS", 4)
 		for pt in topo.pontos:

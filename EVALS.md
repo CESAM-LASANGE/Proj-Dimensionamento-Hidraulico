@@ -377,7 +377,7 @@ O magnetismo captura PVs, pontos cotados, vértices de ruas, curvas e ruas, com 
 
 ### EVAL-703 — alertas de rede no cálculo
 
-Trecho isolado (sem deságue na rede principal) e terreno sem caimento geram alerta ao calcular, sem bloquear o resultado e sem alterar o status hidráulico dos trechos (T7-04).
+Trecho isolado (sem deságue na rede principal) e terreno sem caimento geram alerta ao calcular, sem bloquear o resultado e sem alterar o status hidráulico dos trechos (T7-04). Desde a versão 1.1 do engenheiro (integrada na 1.2.0), os alertas ficam na Planilha de Observações e o diálogo de dimensionamento informa quantas observações há. A janela extra ao calcular saiu.
 
 ## Fase 8 — pedidos do engenheiro de 17/11/2026
 
@@ -397,15 +397,20 @@ Ligar um trecho num TL de início de rede pergunta o novo tipo (PV, PI ou TIL de
 
 ### EVAL-804 — exportação da planta e do traçado
 
-O aviso de bloqueio diz quais trechos impedem e por quê. O traçado, sem resultados, pode ser exportado a qualquer momento (T8-05).
+O aviso de bloqueio diz quais trechos impedem e por quê. Desde a 1.2.0 há um comando só, Saídas › Exportar planta para DXF (janela da versão 1.1). Com resultado aprovado e atual, a planta sai com os resultados. Sem ele, sai só o traçado, sem diâmetros e marcado como "sem resultados" (T8-05, T4-07).
 
 ### EVAL-805 — comprimento ao traçar
 
 A extensão aparece em vermelho junto ao trecho logo depois de traçar (T8-08).
 
-### EVAL-806 a 808 — pendentes de resposta do engenheiro
+### EVAL-806 a 808 — respondidos pela versão 1.1 do engenheiro
 
-Materiais sem marca (T8-06), numeração coletor/trecho (T8-07), redesenhar (T8-09) e formato do projeto (T8-10).
+O engenheiro respondeu no código da versão 1.1, integrada na 1.2.0. Os critérios seguem o que ele implementou:
+
+- **materiais sem marca (T8-06):** PVC, PEAD, concreto armado, PVC corrugado e ferro fundido, cada um com a sua tabela de diâmetros e os preços SINAPI. Os bancos antigos passam os nomes comerciais para "PVC" e mantêm os custos do usuário.
+- **numeração coletor-ordem (T8-07):** a numeração usa hífen (1-1, 1-2, 2-1). O coletor 1 é o caminho mais longo até a saída. A opção se chama "Renumerar nós, coletores e trechos ao dimensionar".
+- **redesenhar (T8-09):** Exibir › Navegação › Redesenhar visualização (Ctrl+R) limpa o rastro da cota.
+- **formato do projeto (T8-10):** `.oesg`, o mesmo JSON `"formato": "dimesgoto"`, versão 3. Também há o projeto completo em GeoPackage (`.gpkg`).
 
 ## Fase 9 — atualização automática
 
@@ -426,6 +431,39 @@ A janela mostra a versão nova, a atual e as novidades. Nada é baixado sem "Atu
 ### EVAL-904 — o pacote publicado funciona
 
 O manifesto em `dist/` confere com a chave do programa (T9-07). O ensaio com os executáveis exportados (`tools/ensaio_atualizacao.py`) mostra a versão instalada trocando a si mesma, abrindo na versão nova e recusando o pacote adulterado.
+
+## Fase 10 — integração da versão 1.1 do engenheiro (OpenEsg 1.2.0)
+
+Prioridade: P1. O engenheiro mandou a versão 1.1 (instalador "OpenEsg 1.1"), feita a partir da 0.2.0-alpha, com muitas mudanças. A 1.2.0 junta a 1.1 com o que a 0.3.0-alpha.1 trouxe depois da 0.2.0: fase 8 onda A e fase 9. Onde os dois fizeram a mesma coisa, valem a interface e as regras da 1.1. Casos concretos em [tests/PHASE-10.md](<tests/PHASE-10.md>), IDs `T10-*`; decisões em `tests/DECISOES.md`.
+
+### EVAL-1001 — o programa é o OpenEsg e não perde o que o usuário tinha
+
+O nome é OpenEsg 1.2.0 e o programa abre com projeto em branco. Na primeira abertura, ele copia os dados do DimEsgoto (configuração, banco, registros) sem substituir nada. Abre `.oesg`, `.gpkg` e `.esg`, e também o projeto passado em `--abrir=` (T10-01 a T10-03).
+
+### EVAL-1002 — regras de cálculo da versão 1.1
+
+O cálculo segue as regras da 1.1:
+
+- perfis NBR 9649 e NBR 14486, este só com PVC e Manning;
+- interceptor pela NBR 12207;
+- diâmetro calculado e arredondado para o DN comercial;
+- classificação dos degraus em PD, ID, IQ, TQ e TT, guardando o tipo-base;
+- regras do TIL de passagem;
+- banco com preços SINAPI, que só preenchem o que está zerado.
+
+Tudo isso conferido contra fórmulas independentes. O motor 4.2 é o 4.1 da versão 1.1 mais a lâmina com as duas vazões (EVAL-801). No exemplo, ele dá os mesmos números do executável da 1.1 (T10-04 a T10-07, EVAL-002).
+
+### EVAL-1003 — as saídas e telas novas funcionam
+
+Os módulos novos da 1.1 abrem e produzem resultado válido:
+
+- exportação da planta pela janela da 1.1, nos três padrões (SANCAD, ABNT e personalizado);
+- menus novos e painel de camadas;
+- verificação da rede, mapa temático, edição em lote, leitura de GeoPackage e comparador de padrões (T10-08 a T10-10).
+
+### EVAL-1004 — a atualização automática continua chegando a todos
+
+O manifesto mantém o nome e o formato da 0.3.0-alpha.1. Assim, as cópias do DimEsgoto já instaladas enxergam a 1.2.0 e trocam o executável. O User-Agent passa a OpenEsg (T10-11, fase 9).
 
 ---
 
@@ -459,4 +497,8 @@ Fase 6: edição da rede, planilhas e intercâmbio (DXF / GeoPackage)
 Fase 7: traçado assistido (raio de busca, osnap, orto) e alertas de cálculo
     ↓
 Fase 8: pedidos do engenheiro (conversão do TL, lâmina, numeração, materiais…)
+    ↓
+Fase 9: atualização automática
+    ↓
+Fase 10: integração da versão 1.1 do engenheiro (OpenEsg 1.2.0)
 ```

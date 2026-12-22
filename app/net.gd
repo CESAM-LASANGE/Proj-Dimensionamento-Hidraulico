@@ -36,6 +36,63 @@ static func referencia_texto(proj: Dictionary) -> String:
 		r.get("unidade_vertical", "m"), r.get("datum_vertical", "não informado")]
 
 
+
+
+
+static func permite_vazao_pontual(tipo: String) -> bool:
+	return not tipo in ["TL", "TP"]
+
+
+
+static func vetor_entrada(proj: Dictionary, tid: int) -> Vector2:
+	var t: Dictionary = trecho_map(proj).get(tid, {})
+	if t.is_empty(): return Vector2.RIGHT
+	var nos := node_map(proj)
+	if not nos.has(int(t.ni)) or not nos.has(int(t.nf)): return Vector2.RIGHT
+	var a: Dictionary = nos[int(t.ni)]
+	var b: Dictionary = nos[int(t.nf)]
+	var v := Vector2(float(a.e) - float(b.e), float(a.n) - float(b.n))
+	return v.normalized() if not v.is_zero_approx() else Vector2.RIGHT
+
+
+
+static func til_passagem_valido(proj: Dictionary, nid: int, novas_entradas := 0, novas_saidas := 0) -> bool:
+	var entradas_n := novas_entradas
+	var saidas_n := novas_saidas
+	for t in proj.get("trechos", []):
+		if int(t.get("nf", -1)) == nid: entradas_n += 1
+		if int(t.get("ni", -1)) == nid: saidas_n += 1
+		if entradas_n > 1 or saidas_n > 1: return false
+	return entradas_n <= 1 and saidas_n <= 1
+
+
+static func tipo_base_no(n: Dictionary) -> String:
+	var tipo := str(n.get("tipo_base", n.get("tipo", "PV")))
+	match tipo:
+		"PD", "TQ": return "PV"
+		"ID", "IQ": return "PI"
+		"TT": return "TR"
+	return tipo
+
+static func aplicar_classificacao_no(n: Dictionary, nr: Dictionary) -> void:
+	var base := tipo_base_no(n)
+	var tipo := base
+	if bool(nr.get("tq", false)):
+		tipo = "IQ" if base == "PI" else str(nr.get("tipo", base))
+	elif bool(nr.get("degrau", false)):
+		if base == "PV": tipo = "PD"
+		elif base == "PI": tipo = "ID"
+	n["tipo"] = tipo
+	if tipo != base: n["tipo_base"] = base
+	else: n.erase("tipo_base")
+
+
+static func definir_tipo_no(n: Dictionary, tipo: String) -> void:
+	n.erase("tipo_base")
+	n["tipo"] = tipo
+	if not permite_vazao_pontual(tipo):
+		n["qp_i"] = 0.0
+		n["qp_f"] = 0.0
 # ------------------------------------------------------------------ consultas
 
 static func node_map(proj: Dictionary) -> Dictionary:
@@ -233,8 +290,15 @@ static func pode_ligar(proj: Dictionary, de: int, ate: int) -> Dictionary:
 ## quando passam a receber 2 ou mais trechos (pedido de 17/11/2026, SPEC-8.03).
 ## TQ e TT já são PV; TR (TIL radial) é peça de várias entradas e não muda.
 const VIRAM_PV := ["TL", "PI", "TP", "CP"]
-## Opções quando um TL de início de rede passa a receber um trecho (SPEC-8.02).
-const OPCOES_TL := [["PV", "Poço de visita (PV)"], ["PI", "Poço de inspeção (PI)"], ["TP", "TIL de passagem"]]
+## Opções quando um TL passa a receber um trecho (SPEC-8.02), na ordem da janela da versão 1.1.
+const OPCOES_TL := [["TP", "TIL de passagem"], ["PI", "Poço de inspeção (PI)"], ["PV", "Poço de visita (PV)"]]
+
+
+static func nome_opcao_tl(tipo: String) -> String:
+	for o in OPCOES_TL:
+		if o[0] == tipo:
+			return o[1]
+	return tipo
 
 
 ## O nó de destino é um TL de início de rede (sem entradas)? Ligar nele exige escolher
@@ -246,39 +310,53 @@ static func precisa_escolher_tipo(proj: Dictionary, ate: int) -> bool:
 
 ## Liga de → ate com um trecho novo, aplicando as regras de rede:
 ##   • pode_ligar (saída, máximo de entradas, laço);
-##   • TL de início de rede: exige "tipo" (PV, PI ou TP), senão regra "escolher_tipo";
+##   • TL de início de rede: exige "tipo" (TP, PI ou PV), senão regra "escolher_tipo";
+##   • "tipo" dado: o nó de destino passa a esse tipo (definir_tipo_no); TIL de passagem que
+##     ficaria com mais de uma entrada vira PV (versão 1.1 do engenheiro);
 ##   • 2 ou mais entradas: o nó vira PV (ajustar_tipos).
-## Retorna {ok, regra, motivo, trecho, convertidos}.
+## Retorna {ok, regra, motivo, trecho, convertidos, tipo} ("tipo" = o tipo aplicado ao destino).
 static func ligar(proj: Dictionary, db: Dictionary, de: int, ate: int, coletor: String, tipo := "") -> Dictionary:
 	var r := pode_ligar(proj, de, ate)
 	if not bool(r["ok"]):
 		r["trecho"] = {}
 		r["convertidos"] = []
+		r["tipo"] = ""
 		return r
-	if precisa_escolher_tipo(proj, ate):
-		var validos: Array = []
-		for o in OPCOES_TL:
-			validos.append(o[0])
-		if tipo == "":
-			return {"ok": false, "regra": "escolher_tipo", "trecho": {}, "convertidos": [],
-				"motivo": "O TL %s é início de rede: escolha o novo tipo do nó (PV, PI ou TIL de passagem)." % nome_no(proj, ate)}
+	var validos: Array = []
+	for o in OPCOES_TL:
+		validos.append(o[0])
+	if tipo == "" and precisa_escolher_tipo(proj, ate):
+		return {"ok": false, "regra": "escolher_tipo", "trecho": {}, "convertidos": [], "tipo": "",
+			"motivo": "O TL %s é início de rede: escolha o novo tipo do nó (TIL de passagem, PI ou PV)." % nome_no(proj, ate)}
+	if tipo != "":
 		if not tipo in validos:
-			return {"ok": false, "regra": "tipo_invalido", "trecho": {}, "convertidos": [],
+			return {"ok": false, "regra": "tipo_invalido", "trecho": {}, "convertidos": [], "tipo": "",
 				"motivo": "Tipo \"%s\" não é uma opção para o TL que recebe rede." % tipo}
-		node_map(proj)[ate]["tipo"] = tipo
+		if tipo == "TP" and not til_passagem_valido(proj, ate, 1, 0):
+			tipo = "PV"
+		definir_tipo_no(node_map(proj)[ate], tipo)
+	var no_ate: Dictionary = node_map(proj)[ate]
+	var tipo_antes := str(no_ate.get("tipo", ""))
 	var t := novo_trecho(proj, db, de, ate, coletor)
-	return {"ok": true, "regra": "", "motivo": "", "trecho": t, "convertidos": ajustar_tipos(proj)}
+	# o novo_trecho da versão 1.1 já converte o TIL de passagem que passa a ter 2 entradas em PV;
+	# a conversão entra na lista para o aviso na barra de status (fase 8, A2)
+	var convertidos: Array = []
+	if tipo_antes == "TP" and str(no_ate.get("tipo", "")) == "PV":
+		convertidos.append({"id": ate, "nome": str(no_ate.get("nome", "")), "de": "TP"})
+	convertidos.append_array(ajustar_tipos(proj))
+	return {"ok": true, "regra": "", "motivo": "", "trecho": t, "convertidos": convertidos, "tipo": tipo}
 
 
-## Nós de passagem (VIRAM_PV) com 2 ou mais entradas passam a ser PV. Retorna os
-## convertidos: [{id, nome, de}]. Não converte de volta quando um nó perde entradas.
+## Nós de passagem (VIRAM_PV, pelo tipo-base: PI com degrau conta como PI) com 2 ou mais
+## entradas passam a ser PV. Retorna os convertidos: [{id, nome, de}]. Não converte de volta
+## quando um nó perde entradas.
 static func ajustar_tipos(proj: Dictionary) -> Array:
 	var lig := ligacoes(proj)
 	var out: Array = []
 	for n in proj["nodes"]:
-		if str(n["tipo"]) in VIRAM_PV and lig["inc"].get(int(n["id"]), []).size() >= 2:
+		if tipo_base_no(n) in VIRAM_PV and lig["inc"].get(int(n["id"]), []).size() >= 2:
 			out.append({"id": int(n["id"]), "nome": str(n["nome"]), "de": str(n["tipo"])})
-			n["tipo"] = "PV"
+			definir_tipo_no(n, "PV")
 	return out
 
 
@@ -512,7 +590,7 @@ static func trecho_padrao(db: Dictionary) -> Dictionary:
 	}
 
 
-static func novo_trecho(proj: Dictionary, db: Dictionary, ni: int, nf: int, coletor: String, base := {}) -> Dictionary:
+static func novo_trecho(proj: Dictionary, db: Dictionary, ni: int, nf: int, coletor: String, base := {}, converter_tp := true) -> Dictionary:
 	var id := _novo_id(proj["trechos"])
 	var t := trecho_padrao(db)
 	for k in base.keys():
@@ -524,6 +602,13 @@ static func novo_trecho(proj: Dictionary, db: Dictionary, ni: int, nf: int, cole
 	t["nf"] = nf
 	t["coletor"] = coletor
 	proj["trechos"].append(t)
+
+
+	var mapa := node_map(proj)
+	for nid in [ni, nf]:
+		var no: Dictionary = mapa.get(nid, {})
+		if str(no.get("tipo", "")) == "TP" and not til_passagem_valido(proj, nid):
+			definir_tipo_no(no, "PV")
 	return t
 
 
@@ -591,17 +676,23 @@ static func dividir(proj: Dictionary, db: Dictionary, tid: int) -> Dictionary:
 ## Numeração automática (manual 4.1): o maior conjunto contíguo vira o coletor 1,
 ## numerado de montante para jusante; os demais são numerados à medida que
 ## encontram o coletor principal.
-static func renumerar(proj: Dictionary) -> void:
+
+static func renumerar(proj: Dictionary, por_coletor := false) -> void:
 	var nodes := node_map(proj)
 	var trs := trecho_map(proj)
+	var anteriores := {}
+	for tid in trs:
+		anteriores[tid] = str(trs[tid]["nome"])
 	var ord := ordem(proj)
 	var up_len := {}
+	var extensoes := {}
 	var best_inc := {}
 	for tid in ord["order"]:
 		var t: Dictionary = trs[tid]
 		var l := comprimento(nodes, t) + float(up_len.get(int(t["ni"]), 0.0))
+		extensoes[tid] = l
 		var nf := int(t["nf"])
-		if not up_len.has(nf) or l > float(up_len[nf]):
+		if not up_len.has(nf) or l > float(up_len[nf]) or (l == float(up_len[nf]) and int(tid) < int(best_inc[nf])):
 			up_len[nf] = l
 			best_inc[nf] = tid
 	var lig := ligacoes(proj)
@@ -611,40 +702,76 @@ static func renumerar(proj: Dictionary) -> void:
 	for nid in nodes.keys():
 		if out.get(nid, []).is_empty() and not inc.get(nid, []).is_empty():
 			saidas.append(nid)
-	saidas.sort_custom(func(a, b): return float(up_len.get(a, 0.0)) > float(up_len.get(b, 0.0)))
+	saidas.sort_custom(func (a, b):
+		var la := float(up_len.get(a, 0.0))
+		var lb := float(up_len.get(b, 0.0))
+		return la > lb if la != lb else int(a) < int(b))
 	var num_no := {}
 	var num_tr := {}
-	var ctx := {"nn": 0, "tn": 0, "cn": 0}
+	var ctx := {"nn": 0, "tn": 0, "cn": 0, "nomes": {}}
 	for s in saidas:
-		if best_inc.has(s):
-			_numerar_ramo(trs, inc, up_len, best_inc, int(best_inc[s]), num_no, num_tr, ctx)
+		if not best_inc.has(s):
+			continue
+		var fila: Array = [int(best_inc[s])]
+		var proximo := 0
+		while (proximo < fila.size() if por_coletor else not fila.is_empty()):
+			var ultimo := int(fila[proximo]) if por_coletor else int(fila.pop_back())
+			if por_coletor:
+				proximo += 1
+			if num_tr.has(ultimo):
+				continue
+			var ramos := _numerar_ramo(trs, inc, extensoes, best_inc, ultimo, num_no, num_tr, ctx)
+			if not por_coletor:
+				ramos.reverse()
+			fila.append_array(ramos)
 	# o que sobrou (laços ou nós soltos)
 	for t in proj["trechos"]:
 		if not num_tr.has(int(t["id"])):
 			ctx["tn"] = int(ctx["tn"]) + 1
 			num_tr[int(t["id"])] = ctx["tn"]
+			if por_coletor:
+				ctx["cn"] = int(ctx["cn"]) + 1
+				t["coletor"] = "C%d" % int(ctx["cn"])
+				ctx["nomes"][int(t["id"])] = "%d-1" % int(ctx["cn"])
 	for n in proj["nodes"]:
 		if not num_no.has(int(n["id"])):
 			ctx["nn"] = int(ctx["nn"]) + 1
 			num_no[int(n["id"])] = ctx["nn"]
 	for n in proj["nodes"]:
 		n["nome"] = str(num_no[int(n["id"])])
+	var novos_nomes := {}
 	for t in proj["trechos"]:
-		t["nome"] = "T%d" % int(num_tr[int(t["id"])])
+		var tid := int(t["id"])
+		t["nome"] = str(ctx["nomes"][tid]) if por_coletor else "T%d" % int(num_tr[tid])
+		novos_nomes[anteriores[tid]] = t["nome"]
+
+	for bacia in proj.get("bacias", []):
+		var saida := str(bacia.get("trecho_saida", ""))
+		if novos_nomes.has(saida):
+			bacia["trecho_saida"] = novos_nomes[saida]
+	for ligacao in proj.get("ligacoes", []):
+		var tid := int(ligacao.get("trecho", -1))
+		if trs.has(tid):
+			ligacao["trecho_nome"] = trs[tid]["nome"]
 	proj["nodes"].sort_custom(func(a, b): return int(num_no[int(a["id"])]) < int(num_no[int(b["id"])]))
 	proj["trechos"].sort_custom(func(a, b): return int(num_tr[int(a["id"])]) < int(num_tr[int(b["id"])]))
 
 
-static func _numerar_ramo(trs: Dictionary, inc: Dictionary, up_len: Dictionary, best_inc: Dictionary,
-		tid_final: int, num_no: Dictionary, num_tr: Dictionary, ctx: Dictionary) -> void:
+static func _numerar_ramo(trs: Dictionary, inc: Dictionary, extensoes: Dictionary, best_inc: Dictionary,
+		tid_final: int, num_no: Dictionary, num_tr: Dictionary, ctx: Dictionary) -> Array:
 	var cadeia: Array = [tid_final]
+	var vistos := {tid_final: true}
 	var n := int(trs[tid_final]["ni"])
-	while best_inc.has(n) and not num_tr.has(int(best_inc[n])):
-		cadeia.push_front(int(best_inc[n]))
-		n = int(trs[int(best_inc[n])]["ni"])
+	while best_inc.has(n) and not num_tr.has(int(best_inc[n])) and not vistos.has(int(best_inc[n])):
+		var anterior := int(best_inc[n])
+		cadeia.append(anterior)
+		vistos[anterior] = true
+		n = int(trs[anterior]["ni"])
+	cadeia.reverse()
 	ctx["cn"] = int(ctx["cn"]) + 1
 	var nome_col := "C%d" % int(ctx["cn"])
 	var nos_cadeia: Array = []
+	var indice := 0
 	for tid in cadeia:
 		var t: Dictionary = trs[tid]
 		t["coletor"] = nome_col
@@ -656,18 +783,22 @@ static func _numerar_ramo(trs: Dictionary, inc: Dictionary, up_len: Dictionary, 
 				nos_cadeia.append(nid)
 		ctx["tn"] = int(ctx["tn"]) + 1
 		num_tr[tid] = ctx["tn"]
+		indice += 1
+		ctx["nomes"][tid] = "%d-%d" % [int(ctx["cn"]), indice]
+	var proximos: Array = []
 	for nid in nos_cadeia:
 		var ramos: Array = []
 		for t2 in inc.get(nid, []):
 			if not num_tr.has(int(t2)):
 				ramos.append(int(t2))
 		ramos.sort_custom(func(a, b):
-			var la := float(up_len.get(int(trs[a]["ni"]), 0.0))
-			var lb := float(up_len.get(int(trs[b]["ni"]), 0.0))
-			return la > lb)
+			var la := float(extensoes.get(a, 0.0))
+			var lb := float(extensoes.get(b, 0.0))
+			return la > lb if la != lb else int(a) < int(b))
 		for r in ramos:
 			if not num_tr.has(r):
-				_numerar_ramo(trs, inc, up_len, best_inc, r, num_no, num_tr, ctx)
+				proximos.append(r)
+	return proximos
 
 
 # ------------------------------------------------------------------ exemplo

@@ -3,6 +3,8 @@ extends Control
 ## terreno, tubo (geratrizes inferior e superior), NA de início e de fim de plano,
 ## poços de visita e faixa de dados. Grid e escala configuráveis.
 
+signal localizar(tid: int)
+
 var rows: Array = []
 var titulo := ""
 var grid_modo := 0 # 0 nenhum, 1 horizontal, 2 vertical, 3 ambos
@@ -61,6 +63,13 @@ func limites_auto() -> Dictionary:
 	for r in rows:
 		ymin = minf(ymin, minf(float(r["cc_m"]), float(r["cc_j"])))
 		ymax = maxf(ymax, maxf(float(r["ct_m"]), float(r["ct_j"])))
+		for hit in r.get("cruzamentos", []):
+			if hit.z != null:
+				ymin = minf(ymin, hit.z)
+				ymax = maxf(ymax, hit.z)
+		for amostra in r.get("amostras_ct", []):
+			ymin = minf(ymin, amostra[1])
+			ymax = maxf(ymax, amostra[1])
 	if ymin == INF:
 		ymin = 0.0
 		ymax = 1.0
@@ -107,7 +116,7 @@ func _draw() -> void:
 		_y1 = _y0 + 1.0
 	xpasso = maxf(xpasso, (_x1 - _x0) / 60.0)
 	ypasso = maxf(ypasso, (_y1 - _y0) / 60.0)
-	var band := ["PV", "Distância (m)", "Cota terreno (m)", "Cota coletor (m)", "Profundidade (m)", "ø (mm)  I (m/m)"]
+	var band := ["PV", "Distância (m)", "Cota terreno (m)", "Cota coletor (m)", "Profundidade (m)", "Ø (mm)  I (m/m)", "Material • L (m)", "Rec. M / J (m)"]
 	var row_h := 16.0
 	var band_h := row_h * band.size() + 10.0
 	_plot = Rect2(140, 40, size.x - 140 - 40, size.y - 40 - band_h - 46)
@@ -180,7 +189,12 @@ func _draw() -> void:
 	for k in rows.size():
 		draw_line(na_i[2 * k], na_i[2 * k + 1], C_NA_INI, 1.2)
 		draw_line(na_f[2 * k], na_f[2 * k + 1], C_NA_FIM, 1.2)
-		draw_line(terreno[2 * k], terreno[2 * k + 1], C_TERRENO, 2.6)
+		var anterior := terreno[2 * k]
+		for amostra in rows[k].get("amostras_ct", []):
+			var ponto := Vector2(_px(x[k] + amostra[0]), _py(amostra[1]))
+			draw_line(anterior, ponto, C_TERRENO, 2.6)
+			anterior = ponto
+		draw_line(anterior, terreno[2 * k + 1], C_TERRENO, 2.6)
 		if k > 0:
 			draw_line(terreno[2 * k - 1], terreno[2 * k], C_TERRENO, 2.6)
 	# poços de visita e faixa de dados
@@ -210,6 +224,13 @@ func _draw() -> void:
 		var bot := _py(cc) + 3.0
 		draw_rect(Rect2(px - 3, top, 6, maxf(bot - top, 1)), Color(0.55, 0.55, 0.6, 0.8))
 		draw_rect(Rect2(px - 3, top, 6, maxf(bot - top, 1)), Color(0.25, 0.25, 0.3), false, 1.0)
+		if k < rows.size():
+			var r: Dictionary = rows[k]
+			if r.get("tq_no", false):
+				draw_line(Vector2(px + 4, top), Vector2(px + 4, bot), Color("cc4724"), 3.0)
+				_txt(font, Vector2(px + 7, top - 4), "TQ", 10, Color("aa3615"), HORIZONTAL_ALIGNMENT_LEFT, 32)
+			if not r.get("afluentes", []).is_empty():
+				draw_circle(Vector2(px, top), 4, Color("7549ab"))
 		var w := 80.0
 		_txt(font, Vector2(px, by), nome, 11, Color.BLACK, HORIZONTAL_ALIGNMENT_CENTER, w)
 		_txt(font, Vector2(px, by + row_h), _br(float(x[k]), 2), 11, Color.BLACK, HORIZONTAL_ALIGNMENT_CENTER, w)
@@ -224,6 +245,90 @@ func _draw() -> void:
 			11, Color(0.2, 0.2, 0.45), HORIZONTAL_ALIGNMENT_CENTER, maxf(xb - xa, 40))
 
 
+		var centro := (xa + xb) / 2.0
+		if xb - xa > 55:
+			_txt(font, Vector2(centro, by + row_h * 6), "%s • %s" % [r.material, _br(r.L, 2)], 11, C_TUBO, HORIZONTAL_ALIGNMENT_CENTER, xb - xa - 4)
+			_txt(font, Vector2(centro, by + row_h * 7), "%s / %s" % [_br(r.rec_m, 2), _br(r.rec_j, 2)], 11, C_TUBO, HORIZONTAL_ALIGNMENT_CENTER, xb - xa - 4)
+
+
+	_desenhar_interferencias(font)
+
+
+func _desenhar_interferencias(font: Font) -> void:
+	var ocupados := []
+	for r in rows:
+		for hit in r.get("cruzamentos", []):
+			if hit.distancia < _x0 or hit.distancia > _x1:
+				continue
+			var px := _px(hit.distancia)
+			var py := _plot.position.y
+			var cor := Color("a24500")
+			var legenda := str(hit.nome) + " · "
+			if hit.z == null:
+				legenda += "sem cota"
+				draw_colored_polygon(PackedVector2Array([Vector2(px - 6, py), Vector2(px + 6, py), Vector2(px, py + 8)]), cor)
+			else:
+				if hit.z < _y0 or hit.z > _y1:
+					continue
+				py = _py(hit.z)
+				legenda += _br(hit.z, 3) + " m"
+				draw_circle(Vector2(px, py), 7, Color.WHITE)
+				draw_colored_polygon(PackedVector2Array([Vector2(px, py - 6), Vector2(px + 6, py), Vector2(px, py + 6), Vector2(px - 6, py)]), cor)
+			var largura := font.get_string_size(legenda, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 8
+			if largura > _plot.size.x:
+				continue
+			var esquerda := clampf(px - largura / 2, _plot.position.x, _plot.end.x - largura)
+			for delta in [-27, 9, -46, 28]:
+				var caixa := Rect2(esquerda, py + delta, largura, 17)
+				if not _plot.encloses(caixa) or ocupados.any(func (rect): return rect.intersects(caixa)):
+					continue
+				ocupados.append(caixa)
+				draw_rect(caixa, Color(1, 0.97, 0.91, 0.94))
+				_txt(font, caixa.position + Vector2(4, 13), legenda, 11, cor, HORIZONTAL_ALIGNMENT_LEFT, largura)
+				break
+
+
+func _descricao(hit: Dictionary) -> String:
+	var cota := "sem cota" if hit.z == null else "cota %s m (%s)" % [_br(hit.z, 3), hit.fonte]
+	return "%s • distância %s m • %s" % [hit.nome, _br(hit.distancia, 2), cota]
+
+
+func _indice(pos: Vector2) -> int:
+	if not _plot.has_point(pos):
+		return -1
+	var x := xs()
+	for k in rows.size():
+		if pos.x >= _px(x[k]) and pos.x < _px(x[k + 1]):
+			return k
+	return -1
+
+
+func _gui_input(ev: InputEvent) -> void:
+	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT and ev.pressed:
+		var idx := _indice(ev.position)
+		if idx >= 0:
+			localizar.emit(int(rows[idx].id))
+			accept_event()
+
+
+func _get_tooltip(pos: Vector2) -> String:
+	var idx := _indice(pos)
+	if idx < 0:
+		return ""
+	var r: Dictionary = rows[idx]
+	var s := "%s • %s → %s • %s  DN %s mm" % [r.nome, r.pv_i, r.pv_f, r.material, r.d]
+	s += "\nFundo %s → %s m • Recobrimento %s → %s m" % [_br(r.cc_m, 3), _br(r.cc_j, 3), _br(r.rec_m, 3), _br(r.rec_j, 3)]
+	s += "\nMontante %s • Desnível máximo %s m" % [r.get("tipo_no", ""), _br(r.get("queda_no", 0), 3)]
+	s += "\nPontual e ligações (fim): %s L/s" % _br(r.qp_f, 3)
+	if not r.get("afluentes", []).is_empty():
+		s += "\nAfluentes externos (fim): " + ", ".join(r.afluentes)
+	for hit in r.get("cruzamentos", []):
+		s += "\nInterferência " + _descricao(hit)
+	for aviso in r.obs:
+		s += "\n" + str(aviso)
+	return s
+
+
 ## Listagem em texto dos trechos do perfil.
 func listagem() -> String:
 	var s := "%s\n" % titulo
@@ -234,4 +339,10 @@ func listagem() -> String:
 			str(r["nome"]), str(r["pv_i"]), str(r["pv_f"]), _br(float(r["L"]), 2), int(r["d"]), _br(float(r["i"]), 4),
 			_br(float(r["ct_m"]), 3), _br(float(r["ct_j"]), 3), _br(float(r["cc_m"]), 3), _br(float(r["cc_j"]), 3),
 			_br(float(r["yd_i"]), 2), _br(float(r["yd_f"]), 2), _br(float(r["v_i"]), 2), _br(float(r["v_f"]), 2)]
+	var detalhes := []
+	for r in rows:
+		for hit in r.get("cruzamentos", []):
+			detalhes.append(str(r.nome) + " — " + _descricao(hit))
+	if not detalhes.is_empty():
+		s += "\nInterferências • distância acumulada desde o início do perfil\n" + "\n".join(detalhes) + "\n"
 	return s

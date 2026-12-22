@@ -1,10 +1,10 @@
 extends RefCounted
 ## Banco de itens de custo (equivalente ao CESGCUST do manual, cap. 6).
-## Materiais, tubos, tipos de PV, pavimentos, situações, escoramentos,
-## reduções e acessórios. Os preços são apenas referências: o usuário
+## Materiais, tubos, tipos de PV, pavimentos, situações, escoramentos e
+## acessórios. Os preços são apenas referências: o usuário
 ## deve atualizá-los no menu Banco de dados.
 
-const USOS := ["Terminal de limpeza", "Manual"]
+const USOS := ["Terminal de limpeza", "Tubo de queda", "Manual"]
 
 const SPECS := {
 	"materiais": {"titulo": "Materiais", "cols": [
@@ -34,11 +34,6 @@ const SPECS := {
 		{"t": "Prof. mínima (m)", "k": "pmin", "w": 120, "f": "f2", "edit": true},
 		{"t": "Prof. máxima (m)", "k": "pmax", "w": 120, "f": "f2", "edit": true},
 		{"t": "Custo (R$/m²)", "k": "custo", "w": 120, "f": "f2", "edit": true}]},
-	"reducoes": {"titulo": "Reduções", "cols": [
-		{"t": "Descrição", "k": "nome", "w": 280, "f": "s", "edit": true},
-		{"t": "Diâmetro 1 (mm)", "k": "d1", "w": 110, "f": "f0", "edit": true},
-		{"t": "Diâmetro 2 (mm)", "k": "d2", "w": 110, "f": "f0", "edit": true},
-		{"t": "Custo (R$/un)", "k": "custo", "w": 110, "f": "f2", "edit": true}]},
 	"acessorios": {"titulo": "Acessórios", "cols": [
 		{"t": "Descrição", "k": "nome", "w": 280, "f": "s", "edit": true},
 		{"t": "Diâmetro (mm)", "k": "d", "w": 100, "f": "f0", "edit": true},
@@ -46,12 +41,11 @@ const SPECS := {
 		{"t": "Custo (R$/un)", "k": "custo", "w": 110, "f": "f2", "edit": true}]},
 }
 
-## TIL de passagem (fase 8, pedido de 17/11/2026): peça de 1 entrada e 1 saída, DN 100 a 300.
-## Sigla de planta e custo provisórios (igual ao TIL radial) até a confirmação do engenheiro (Q1).
-const TIL_PASSAGEM := {"sigla": "TP", "sigla_imp": "TIL-P", "nome": "TIL de passagem", "custo": 98.00}
+## TIL de passagem: peça de 1 entrada e 1 saída, DN 100 a 300 (pedido de 17/11/2026). Acima
+## disso o cálculo só avisa. A linha do banco (sigla TP / TIL-P) vem de til_passagem().
 const TIL_PASSAGEM_DN_MAX := 300.0
 
-const ORDEM := ["materiais", "tubos", "pvs", "pavimentos", "situacoes", "escoramentos", "reducoes", "acessorios"]
+const ORDEM := ["materiais", "tubos", "pvs", "pavimentos", "situacoes", "escoramentos", "acessorios"]
 
 # Larguras de vala para tubos de PVC (tabela do manual, item 6.2.2)
 # [diâmetro até, [0-2 m por classe de escoramento], [2-4 m por classe]]
@@ -67,33 +61,52 @@ const LARGURAS := [
 
 
 static func defaults() -> Dictionary:
-	var vf := "PVC Vinilfort Tigre - NBR7362"
-	var dfo := "PVC Tigre Vinilfer DEFoFo JEI"
+
+
+
+	var materiais := [
+		{"nome": "PVC", "n": 0.01, "k": 0.0015, "padrao": true},
+		{"nome": "PEAD (polietileno de alta densidade)", "n": 0.01, "k": 0.0015, "padrao": false},
+		{"nome": "Concreto armado (CA, classe EA2)", "n": 0.013, "k": 0.3, "padrao": false},
+		{"nome": "PVC corrugado", "n": 0.01, "k": 0.06, "padrao": false},
+		{"nome": "Ferro fundido", "n": 0.013, "k": 0.25, "padrao": false},
+	]
 	var tubos: Array = []
-	var vf_tab := [[100, 0.70, 4.90, 0.45], [150, 0.75, 7.69, 0.53], [200, 0.80, 11.92, 0.70],
-		[250, 0.85, 18.50, 0.85], [300, 0.90, 26.40, 1.00], [350, 0.95, 35.80, 1.20], [400, 1.00, 46.20, 1.40]]
-	for r in vf_tab:
-		tubos.append({"material": vf, "d": float(r[0]), "largura": r[1], "fornecimento": r[2], "assentamento": r[3]})
-	var df_tab := [[100, 0.70, 9.60, 0.50], [150, 0.75, 16.80, 0.60], [200, 0.80, 27.40, 0.80],
-		[250, 0.85, 41.90, 0.95], [300, 0.90, 58.70, 1.10]]
-	for r in df_tab:
-		tubos.append({"material": dfo, "d": float(r[0]), "largura": r[1], "fornecimento": r[2], "assentamento": r[3]})
-	return {
+	for m in materiais:
+		var diametros: Array = []
+		match str(m["nome"]):
+			"Concreto armado (CA, classe EA2)":
+				diametros = [300, 350, 400]
+			"Ferro fundido":
+				diametros = [150, 200, 250, 300, 350, 400]
+			"PVC corrugado":
+				diametros = [150, 200, 250, 300, 350, 400]
+			"PEAD (polietileno de alta densidade)":
+				diametros = [250, 300, 400, 450, 500, 600, 800, 900, 1000, 1200, 1500]
+			_:
+				diametros = [100, 150, 200, 250, 300, 350, 400]
+		for d in diametros:
+			var preco_sinapi := sinapi_preco_tubo(str(m["nome"]), d)
+			var assent_sinapi := sinapi_preco_assentamento(str(m["nome"]), d)
+			tubos.append({"material": str(m["nome"]), "d": float(d), "largura": 0.0,
+				"fornecimento": float(preco_sinapi.get("preco", 0.0)),
+				"assentamento": float(assent_sinapi.get("preco", 0.0)),
+				"sinapi_fornecimento": str(preco_sinapi.get("codigo", "")),
+				"sinapi_assentamento": str(assent_sinapi.get("codigo", ""))})
+	var db := {
 		"formato": "dimesgoto-banco", "versao": 1,
-		"materiais": [
-			{"nome": vf, "n": 0.010, "k": 0.06, "padrao": true},
-			{"nome": dfo, "n": 0.010, "k": 0.06, "padrao": false},
-		],
+		"fonte_precos": {"sistema": "SINAPI", "referencia": "10/2026", "uf": "SP", "desoneracao": false},
+		"materiais": materiais,
 		"tubos": tubos,
 		"pvs": [
+			til_passagem(),
 			{"sigla": "CP", "sigla_imp": "CP", "nome": "Caixa de Passagem", "custo": 0.0},
 			{"sigla": "PI", "sigla_imp": "PI", "nome": "Poço de Inspeção", "custo": 85.00},
 			{"sigla": "PV", "sigla_imp": "PV", "nome": "Poço de Visita", "custo": 131.60},
 			{"sigla": "TL", "sigla_imp": "TL", "nome": "Terminal de Limpeza", "custo": 45.00},
-			{"sigla": "TQ", "sigla_imp": "TQ", "nome": "PV com tubo de queda", "custo": 137.60},
-			{"sigla": "TR", "sigla_imp": "TIL", "nome": "TIL radial rede VINILFORT", "custo": 98.00},
-			{"sigla": "TT", "sigla_imp": "TIL-TQ", "nome": "TIL tubo de queda VINILFORT", "custo": 112.00},
-			TIL_PASSAGEM.duplicate(),
+			{"sigla": "TQ", "sigla_imp": "TQ-PV", "nome": "PV com tubo de queda", "custo": 137.6},
+			{"sigla": "TR", "sigla_imp": "TIL", "nome": "TIL radial de PVC", "custo": 98.0},
+			{"sigla": "TT", "sigla_imp": "TIL-TQ", "nome": "TIL de PVC com tubo de queda", "custo": 112.0},
 		],
 		"pavimentos": [
 			{"nome": "Asfáltico", "retirada": 5.16, "colocacao": 10.50},
@@ -107,7 +120,7 @@ static func defaults() -> Dictionary:
 		],
 		"situacoes": [
 			{"nome": "Rede Projetada"}, {"nome": "Rede Existente"}, {"nome": "Rede 1a Etapa"},
-			{"nome": "Rede 2a Etapa"}, {"nome": "Coletor Tronco"},
+			{"nome": "Rede 2a Etapa"}, {"nome": "Coletor Tronco"}, {"nome": "Interceptor"},
 		],
 		"escoramentos": [
 			{"nome": "Sem escoramento", "pmin": 0.0, "pmax": 1.25, "custo": 0.0},
@@ -116,15 +129,6 @@ static func defaults() -> Dictionary:
 			{"nome": "Contínuo", "pmin": 2.3, "pmax": 3.0, "custo": 8.59},
 			{"nome": "Especial", "pmin": 3.0, "pmax": 4.5, "custo": 12.80},
 			{"nome": "Metálico e Madeira", "pmin": 4.5, "pmax": 99.0, "custo": 21.50},
-		],
-		"reducoes": [
-			{"nome": "Redução excêntrica PVC 125x100", "d1": 125.0, "d2": 100.0, "custo": 8.20},
-			{"nome": "Redução excêntrica PVC 150x100", "d1": 150.0, "d2": 100.0, "custo": 9.80},
-			{"nome": "Redução excêntrica PVC 200x150", "d1": 200.0, "d2": 150.0, "custo": 18.40},
-			{"nome": "Redução excêntrica PVC 250x200", "d1": 250.0, "d2": 200.0, "custo": 32.00},
-			{"nome": "Redução excêntrica PVC 300x250", "d1": 300.0, "d2": 250.0, "custo": 51.00},
-			{"nome": "Redução excêntrica PVC 350x300", "d1": 350.0, "d2": 300.0, "custo": 68.00},
-			{"nome": "Redução excêntrica PVC 400x350", "d1": 400.0, "d2": 350.0, "custo": 92.00},
 		],
 		"acessorios": [
 			{"nome": "Curva PVC 45° diam. 100 mm", "d": 100.0, "uso": "Manual", "custo": 11.00},
@@ -136,6 +140,24 @@ static func defaults() -> Dictionary:
 			{"nome": "Tampão PVC diam. 200 mm", "d": 200.0, "uso": "Terminal de limpeza", "custo": 31.00},
 		],
 	}
+	garantir_acessorios_tubo_queda(db)
+	garantir_orgaos_degrau(db)
+	return db
+
+
+
+
+static func garantir_acessorios_tubo_queda(db: Dictionary) -> void:
+	for d in [100, 150, 200, 250, 300, 350, 400]:
+		for item in ["Curva de raio longo PVC", "Tê PVC"]:
+			var nome := "%s para tubo de queda diam. %d mm" % [item, d]
+			var existe := false
+			for a in db.get("acessorios", []):
+				if str(a.get("nome", "")) == nome:
+					existe = true
+					break
+			if not existe:
+				db["acessorios"].append({"nome": nome, "d": float(d), "uso": "Tubo de queda", "custo": 0.0})
 
 
 ## Carrega o banco. Campos auxiliares (não gravados): _origem ("padrao", "arquivo", "ausente",
@@ -165,18 +187,159 @@ static func carregar(path: String) -> Dictionary:
 	for k in ORDEM:
 		if data.has(k) and data[k] is Array:
 			base[k] = _normalizar(k, data[k])
-	completar(base)
+	normalizar_materiais_legados(base)
+	atualizar_precos_sinapi_2026_10(base)
+	garantir_til_passagem(base)
+	garantir_orgaos_degrau(base)
+	garantir_acessorios_tubo_queda(base)
+	garantir_situacao_interceptor(base)
 	return base
 
 
-## Itens novos do programa que um banco antigo não tem (ex.: TIL de passagem, fase 8).
-## Só acrescenta: o que o usuário editou não muda. Retorna as siglas acrescentadas.
-static func completar(db: Dictionary) -> Array:
-	var novos: Array = []
-	if not "TP" in nomes(db, "pvs", "sigla"):
-		db["pvs"].append(TIL_PASSAGEM.duplicate())
-		novos.append("TP")
-	return novos
+static func garantir_situacao_interceptor(db: Dictionary) -> void:
+	for item in db.get("situacoes", []):
+		if str(item.get("nome", "")).strip_edges().to_lower() == "interceptor":
+			return
+	db["situacoes"].append({"nome": "Interceptor"})
+
+
+
+
+static func normalizar_materiais_legados(db: Dictionary) -> void:
+	for m in db.get("materiais", []):
+		m["nome"] = normalizar_nome_material(str(m.get("nome", "")))
+	var mat_unicos: Array = []
+	var vistos := {}
+	for m in db.get("materiais", []):
+		var nome := str(m.get("nome", ""))
+		if vistos.has(nome):
+			continue
+		vistos[nome] = true
+		mat_unicos.append(m)
+	db["materiais"] = mat_unicos
+	for t in db.get("tubos", []):
+		t["material"] = normalizar_nome_material(str(t.get("material", "")))
+		if not t.has("sinapi_fornecimento"):
+			t["sinapi_fornecimento"] = str(t.get("sinapi", ""))
+		if not t.has("sinapi_assentamento"):
+			t["sinapi_assentamento"] = ""
+	var tubos_unicos: Array = []
+	var chaves_tubos := {}
+	for t in db.get("tubos", []):
+		var chave := "%s|%s" % [str(t.get("material", "")), str(t.get("d", ""))]
+		if chaves_tubos.has(chave):
+			continue
+		chaves_tubos[chave] = true
+		tubos_unicos.append(t)
+	db["tubos"] = tubos_unicos
+
+	for pv_ in db.get("pvs", []):
+		if str(pv_.get("sigla", "")) == "TR":
+			pv_["nome"] = "TIL radial de PVC"
+		elif str(pv_.get("sigla", "")) == "TT":
+			pv_["nome"] = "TIL de PVC com tubo de queda"
+	var padrao := defaults()
+	for m in padrao["materiais"]:
+		if not vistos.has(str(m["nome"])):
+			db["materiais"].append(m.duplicate(true))
+			vistos[str(m["nome"])] = true
+	for tubo_ in padrao["tubos"]:
+		var existe := false
+		for atual in db.get("tubos", []):
+			if str(atual.get("material", "")) == str(tubo_["material"]) and absf(float(atual.get("d", 0.0)) - float(tubo_["d"])) < 0.5:
+				existe = true
+				break
+		if not existe:
+			db["tubos"].append(tubo_.duplicate(true))
+
+
+static func normalizar_nome_material(nome: String) -> String:
+	var baixo := nome.to_lower()
+	if baixo.begins_with("pvc ") and not baixo.contains("corrugado"):
+		return "PVC"
+	return nome
+
+
+
+
+
+
+static func sinapi_preco_tubo(material: String, d: int) -> Dictionary:
+	var nome := normalizar_nome_material(material)
+	if nome == "PVC":
+		var pvc := {100: [36365, 51.63], 150: [41936, 101.26], 200: [41930, 171.96],
+			250: [41931, 269.33], 300: [41932, 414.54], 350: [41933, 585.85], 400: [41934, 682.29]}
+		if pvc.has(d):
+			return {"codigo": str(pvc[d][0]), "preco": float(pvc[d][1])}
+	elif nome == "PVC corrugado":
+		var pvc_corrugado := {150: [38032, 75.75], 200: [38033, 128.76], 250: [38034, 201.71],
+			300: [38035, 296.74], 350: [38036, 399.74], 400: [38037, 528.01]}
+		if pvc_corrugado.has(d):
+			return {"codigo": str(pvc_corrugado[d][0]), "preco": float(pvc_corrugado[d][1])}
+	elif nome == "Concreto armado (CA, classe EA2)":
+		var concreto := {300: [40335, 190.21], 400: [7740, 195.09]}
+		if concreto.has(d):
+			return {"codigo": str(concreto[d][0]), "preco": float(concreto[d][1])}
+	elif nome.begins_with("PEAD") or nome.contains("polietileno de alta densidade"):
+		var pead := {250: [41779, 98.3], 300: [41780, 154.01], 400: [41781, 249.61],
+			500: [44812, 373.02], 600: [41782, 551.7], 800: [41783, 897.37],
+			1000: [41785, 1382.37], 1200: [41786, 1910.53]}
+		if pead.has(d):
+			return {"codigo": str(pead[d][0]), "preco": float(pead[d][1])}
+	return {}
+
+
+
+
+static func atualizar_precos_sinapi_2026_10(db: Dictionary) -> void:
+	db["fonte_precos"] = {"sistema": "SINAPI", "referencia": "10/2026", "uf": "SP", "desoneracao": false}
+	for tubo_ in db.get("tubos", []):
+		var d := int(round(float(tubo_.get("d", 0.0))))
+		var item_forn := sinapi_preco_tubo(str(tubo_.get("material", "")), d)
+		var item_assent := sinapi_preco_assentamento(str(tubo_.get("material", "")), d)
+		if not item_forn.is_empty():
+			if float(tubo_.get("fornecimento", 0.0)) <= 0.0:
+				tubo_["fornecimento"] = float(item_forn["preco"])
+				if str(tubo_.get("sinapi_fornecimento", "")).is_empty():
+					tubo_["sinapi_fornecimento"] = str(item_forn["codigo"])
+		if not item_assent.is_empty():
+			if float(tubo_.get("assentamento", 0.0)) <= 0.0:
+				tubo_["assentamento"] = float(item_assent["preco"])
+				if str(tubo_.get("sinapi_assentamento", "")).is_empty():
+					tubo_["sinapi_assentamento"] = str(item_assent["codigo"])
+
+
+
+
+static func sinapi_preco_assentamento(material: String, d: int) -> Dictionary:
+	var nome := normalizar_nome_material(material)
+	if nome == "PVC":
+		var pvc := {100: [90733, 5.18], 150: [90734, 6.19], 200: [90735, 7.15],
+			250: [90736, 8.17], 300: [90737, 9.19], 350: [90738, 10.21], 400: [90739, 12.89]}
+		if pvc.has(d):
+			return {"codigo": str(pvc[d][0]), "preco": float(pvc[d][1])}
+	elif nome == "PVC corrugado":
+		var pvc_corrugado := {150: [90740, 8.58], 200: [90741, 10.43], 250: [90742, 15.41],
+			300: [90743, 24.53], 350: [90744, 21.56], 400: [90745, 29.11]}
+		if pvc_corrugado.has(d):
+			return {"codigo": str(pvc_corrugado[d][0]), "preco": float(pvc_corrugado[d][1])}
+	elif nome.begins_with("PEAD") or nome.contains("polietileno de alta densidade"):
+		var pead := {250: [94870, 2.35], 300: [94872, 3.42], 450: [90746, 7.22],
+			600: [90747, 23.41], 800: [94876, 35.4], 900: [94878, 41.05],
+			1000: [94880, 52.53], 1200: [94882, 61.22], 1500: [94884, 78.86]}
+		if pead.has(d):
+			return {"codigo": str(pead[d][0]), "preco": float(pead[d][1])}
+	return {}
+
+
+static func material_pvc(nome: String) -> bool:
+	var material := normalizar_nome_material(nome).to_upper()
+	return material.begins_with("PVC") or material.contains("POLICLORETO DE VINILA")
+
+
+static func material_plastico(nome: String) -> bool:
+	var material := normalizar_nome_material(nome).to_upper()
+	return material.contains("PVC") or material.contains("PEAD") or material.contains("POLIETILENO")
 
 
 ## Identificação do banco para relatórios: arquivo, versão e hash do conteúdo.
@@ -311,6 +474,32 @@ static func tubo(db: Dictionary, mat: String, d: float) -> Dictionary:
 	return {}
 
 
+
+static func garantir_orgaos_degrau(db: Dictionary) -> void:
+	for item in [
+		{"sigla": "PD", "sigla_imp": "PV-D", "nome": "Poço de visita com degrau"},
+		{"sigla": "ID", "sigla_imp": "PI-D", "nome": "Poço de inspeção com degrau"},
+		{"sigla": "IQ", "sigla_imp": "PI-TQ", "nome": "Poço de inspeção com tubo de queda"}]:
+		if str(pv(db, str(item.sigla)).nome) == str(item.sigla):
+			var novo: Dictionary = item.duplicate()
+			novo["custo"] = 0.0
+			db["pvs"].append(novo)
+
+
+static func rotulo_no(nr: Dictionary) -> String:
+	var tipo := str(nr.get("tipo", "PV"))
+	if tipo == "PD": return "PV-D"
+	if tipo == "ID": return "PI-D"
+	if tipo == "IQ": return "PI-TQ"
+	if bool(nr.get("tq", false)) and tipo == "PI": return "PI-TQ"
+	if bool(nr.get("degrau", false)):
+		if tipo == "TR": return "TIL-D"
+		return tipo + "-D"
+	if tipo == "TQ": return "TQ-PV"
+	if tipo == "TT": return "TIL-TQ"
+	if tipo == "TR": return "TIL"
+	return tipo
+
 static func pv(db: Dictionary, sigla: String) -> Dictionary:
 	for r in db["pvs"]:
 		if str(r["sigla"]) == sigla:
@@ -404,5 +593,18 @@ static func listagem(db: Dictionary) -> String:
 					txt = (("%." + f.substr(1) + "f") % float(v)).replace(".", ",")
 				ln += txt.rpad(int(c["w"]) / 8) + " "
 			s += ln + "\n"
-	s += "\nObs.: preços de referência; atualize-os para valores reais.\n"
+	s += "\nPreços de referência: outubro de 2026, SP, sem desoneração, quando houver composição equivalente.\n"
+	s += "Obs.: preços de fornecimento/assentamento iguais a zero estão pendentes de cadastro; atualize-os antes de usar o orçamento.\n"
 	return s
+
+
+
+static func til_passagem() -> Dictionary:
+	return {"sigla": "TP", "sigla_imp": "TIL-P", "nome": "TIL de passagem", "custo": 0.0}
+
+
+static func garantir_til_passagem(db: Dictionary) -> void:
+	for item in db["pvs"]:
+		if str(item["sigla"]) == "TP":
+			return
+	db["pvs"].append(til_passagem())

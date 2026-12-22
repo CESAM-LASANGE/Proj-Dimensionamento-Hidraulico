@@ -35,7 +35,7 @@ func _dlg(titulo: String, tam: Vector2i, ok := "OK", cancel := true) -> AcceptDi
 
 
 func _show(d: AcceptDialog) -> void:
-	d.popup_centered()
+	d.popup_centered_clamped(d.min_size)
 
 
 func _vbox(sep := 8) -> VBoxContainer:
@@ -162,7 +162,8 @@ func _linha(g: GridContainer, rot: String, w: Control, dica := "") -> void:
 func _tipos_no() -> Array:
 	var out: Array = []
 	for r in main.db["pvs"]:
-		out.append("%s-%s" % [r["sigla"], r["nome"]])
+		var sigla := "TQ-PV" if str(r["sigla"]) == "TQ" else str(r["sigla"])
+		out.append("%s-%s" % [sigla, r["nome"]])
 	return out
 
 
@@ -225,6 +226,7 @@ func abrir_no(nid: int) -> void:
 	var n: Dictionary = Net.node_map(main.proj).get(nid, {})
 	if n.is_empty():
 		return
+	var dados_alterados := {"v": false}
 	var d := _dlg("Definição do Nó", Vector2i(560, 400))
 	var tabs := TabContainer.new()
 	tabs.custom_minimum_size = Vector2(540, 360)
@@ -237,17 +239,57 @@ func abrir_no(nid: int) -> void:
 	var nome := _txt(str(n["nome"]), 260)
 	_linha(g, "Nome:", nome, "Nome exibido na área de trabalho (até 40 caracteres).")
 	nome.max_length = 40
-	var qf := _num(n["qp_f"], 4)
-	_linha(g, "Vazão pontual - Fim de plano (l/s):", qf, "Vazão concentrada de rede existente, elevatória ou grande contribuinte.")
 	var qi := _num(n["qp_i"], 4)
-	_linha(g, "Vazão pontual - Início de plano (l/s):", qi)
+	qi.name = "VazaoPontualInicio"
+	qi.text_changed.connect(func (_texto: String): dados_alterados["v"] = true)
+	_linha(g, "Vazão pontual - Início de plano (l/s):", qi, "Vazão concentrada de rede existente, elevatória ou grande contribuinte.")
+	var qf := _num(n["qp_f"], 4)
+	qf.name = "VazaoPontualFim"
+	qf.text_changed.connect(func (_texto: String): dados_alterados["v"] = true)
+	_linha(g, "Vazão pontual - Fim de plano (l/s):", qf, "Vazão concentrada de rede existente, elevatória ou grande contribuinte.")
 	var tipos := _tipos_no()
 	var atual := ""
 	for t in tipos:
 		if str(t).begins_with(str(n["tipo"]) + "-"):
 			atual = t
+	var nr = main.results.get("nodes", {}).get(nid) if main.resultados_validos else null
+	var tipo_calc_exibido := false
+	if nr != null and bool(nr.get("tq", false)):
+		var sigla_calc := str(nr.get("tipo", ""))
+		for t in tipos:
+			if str(t).begins_with(sigla_calc + "-"):
+				atual = t
+				tipo_calc_exibido = true
 	var tipo := _opt(tipos, atual, 260)
+	tipo.name = "TipoNo"
 	_linha(g, "Tipo do nó:", tipo)
+	var tipo_alterado := {"v": false}
+	tipo.item_selected.connect(func (_indice: int):
+		tipo_alterado["v"] = true
+		dados_alterados["v"] = true)
+
+	var pontuais := {"permitido": true, "qi": qi.text, "qf": qf.text}
+	var atualizar_pontuais := func (_indice: int):
+		var permitido := Net.permite_vazao_pontual(_opt_txt(tipo).split("-")[0])
+		if bool(pontuais["permitido"]) and not permitido:
+			pontuais["qi"] = qi.text
+			pontuais["qf"] = qf.text
+			if _n(qi) != 0.0 or _n(qf) != 0.0:
+
+
+				dados_alterados["v"] = true
+			qi.text = main.fmt(0.0, 4)
+			qf.text = main.fmt(0.0, 4)
+		elif permitido and not bool(pontuais["permitido"]):
+			qi.text = str(pontuais["qi"])
+			qf.text = str(pontuais["qf"])
+		pontuais["permitido"] = permitido
+		for campo in [qi, qf]:
+			campo.editable = permitido
+			campo.focus_mode = Control.FOCUS_ALL if permitido else Control.FOCUS_NONE
+			campo.tooltip_text = "Vazão concentrada de rede existente, elevatória ou grande contribuinte." if permitido else "TL e TIL de passagem não admitem vazão pontual. Ao confirmar, o valor será zero."
+	tipo.item_selected.connect(atualizar_pontuais)
+	atualizar_pontuais.call(tipo.selected)
 	var h := _hbox(14)
 	pg.add_child(h)
 	var gs := _grupo("Situação")
@@ -262,13 +304,17 @@ func abrir_no(nid: int) -> void:
 	var g2 := _grid()
 	gt[1].add_child(g2)
 	var nn := _num(n["n"], 2, 130)
+	nn.text_changed.connect(func (_texto: String): dados_alterados["v"] = true)
 	_linha(g2, "Norte (m):", nn, "Coordenadas planas (arbitrárias ou UTM). As extensões dos trechos vêm delas.")
 	var ee := _num(n["e"], 2, 130)
+	ee.text_changed.connect(func (_texto: String): dados_alterados["v"] = true)
 	_linha(g2, "Este (m):", ee)
 	var ct := _num(n["ct"], 3, 130)
 	_linha(g2, "Cota do terreno (m):", ct)
 	var ct_ok := {"v": bool(n.get("ct_ok", true)), "mudou": false}
-	ct.text_changed.connect(func(_t): ct_ok["mudou"] = true)
+	ct.text_changed.connect(func (_t):
+		ct_ok["mudou"] = true
+		dados_alterados["v"] = true)
 	var calc := OptionButton.new()
 	calc.add_item("Calcular…", 0)
 	calc.add_item("Interpola nas Curvas de Nível", 1)
@@ -287,42 +333,85 @@ func abrir_no(nid: int) -> void:
 		if bool(r["ok"]):
 			ct.text = main.fmt(r["z"], 3)
 			ct_ok["mudou"] = true
+			dados_alterados["v"] = true
 			main.set_status("Cota calculada: %s m." % main.fmt(r["z"], 3))
 		else:
 			main.set_status("Não foi possível calcular a cota neste ponto (aumente o raio de busca).")
 		calc.select(0))
 	gt[1].add_child(calc)
 	# resultados
-	var pr := _vbox()
+	var pr := ScrollContainer.new()
 	pr.name = "Resultados"
 	tabs.add_child(pr)
 	var rt := Label.new()
 	rt.add_theme_font_override("font", main.fonte_mono())
 	pr.add_child(rt)
-	var nr = main.results.get("nodes", {}).get(nid) if main.resultados_validos else null
 	if nr == null:
 		rt.text = "Resultados disponíveis após o dimensionamento (Ctrl+D)."
 	else:
-		var s := "Tipo adotado no cálculo: %s\nProfundidade do poço: %s m\n" % [str(Db.pv(main.db, str(nr["tipo"]))["nome"]), main.fmt(nr["prof"], 3)]
+		var pr_no: Dictionary = Db.pv(main.db, str(nr["tipo"]))
+		var sigla_resultado := str(pr_no.get("sigla_imp", nr["tipo"]))
+		var descricao := str(pr_no["nome"])
+		if bool(nr.get("degrau", false)):
+			sigla_resultado = Db.rotulo_no(nr)
+			descricao = "TIL com degrau" if str(nr.tipo) == "TR" else ("Poço de inspeção com degrau" if str(nr.tipo) == "PI" else "Poço de visita com degrau")
+		elif bool(nr.get("tq", false)) and str(nr.tipo) == "PI":
+			sigla_resultado = Db.rotulo_no(nr)
+			descricao = "Poço de inspeção com tubo de queda"
+		var s := "Tipo adotado no cálculo: %s - %s\nProfundidade do poço: %s m\n" % [sigla_resultado, descricao, main.fmt(nr["prof"], 3)]
 		if float(nr["queda"]) > 0.001:
 			s += "Desnível (degrau) no nó: %s m%s\n" % [main.fmt(nr["queda"], 3), "  → tubo de queda" if bool(nr["tq"]) else ""]
 		for c in nr["conexoes"]:
 			s += "\nTrecho: %s\n  Diâmetro (mm) ............ %d\n  Recobrimento (m) ......... %s\n  Cota do coletor (m) ...... %s\n  Profundidade do coletor .. %s\n" % [
 				str(c["trecho"]), int(c["d"]), main.fmt(c["rec"], 3), main.fmt(c["cc"], 3), main.fmt(c["prof"], 3)]
 		rt.text = s
+		if main.resultados_atuais:
+			rt.text = _balanco_no(n) + s
 		if not main.resultados_atuais:
 			rt.text += "\n(Resultados desatualizados: dimensione novamente.)"
+	var estado_ui_no := {"nome": nome.text, "qi": qi.text, "qf": qf.text, "tipo": _opt_txt(tipo),
+		"n": nn.text, "e": ee.text, "ct": ct.text}
 	d.confirmed.connect(func():
-		n["nome"] = nome.text.strip_edges() if nome.text.strip_edges() != "" else str(n["nome"])
-		n["qp_f"] = maxf(_n(qf), 0.0)
-		n["qp_i"] = maxf(_n(qi), 0.0)
-		n["tipo"] = _opt_txt(tipo).split("-")[0]
-		n["n"] = _n(nn)
-		n["e"] = _n(ee)
-		if ct_ok["mudou"]:
+		if _opt_txt(tipo).split("-")[0] == "TP" and not Net.til_passagem_valido(main.proj, int(n.id)):
+			main.alertar("TIL de passagem", "Este órgão possui mais de uma entrada ou saída. Selecione PV para uma confluência.")
+			return
+		var nome_novo := nome.text.strip_edges() if nome.text.strip_edges() != "" else str(n["nome"])
+		var mudou_nome := nome_novo != str(n["nome"])
+		var muda_qi_pendente := not Net.permite_vazao_pontual(str(n["tipo"])) and not is_equal_approx(float(n["qp_i"]), _n(qi))
+		var muda_qf_pendente := not Net.permite_vazao_pontual(str(n["tipo"])) and not is_equal_approx(float(n["qp_f"]), _n(qf))
+		var mudou_qi := qi.text != str(estado_ui_no["qi"]) or muda_qi_pendente
+		var mudou_qf := qf.text != str(estado_ui_no["qf"]) or muda_qf_pendente
+		var mudou_tipo := _opt_txt(tipo) != str(estado_ui_no["tipo"])
+		var mudou_n := nn.text != str(estado_ui_no["n"])
+		var mudou_e := ee.text != str(estado_ui_no["e"])
+		var mudou_ct := ct.text != str(estado_ui_no["ct"])
+		if not (mudou_nome or mudou_qi or mudou_qf or mudou_tipo or mudou_n or mudou_e or mudou_ct):
+			return
+		var antes := {"tipo": str(n["tipo"]), "qp_i": float(n["qp_i"]), "qp_f": float(n["qp_f"]),
+			"n": float(n["n"]), "e": float(n["e"]), "ct": float(n["ct"]), "ct_ok": bool(n.get("ct_ok", true))}
+		if mudou_nome: n["nome"] = nome_novo
+		if mudou_qi: n["qp_i"] = maxf(_n(qi), 0.0)
+		if mudou_qf: n["qp_f"] = maxf(_n(qf), 0.0)
+		if mudou_tipo and (not tipo_calc_exibido or bool(tipo_alterado["v"])):
+			Net.definir_tipo_no(n, _opt_txt(tipo).split("-")[0])
+		if mudou_n: n["n"] = _n(nn)
+		if mudou_e: n["e"] = _n(ee)
+		if mudou_ct:
 			n["ct"] = _n(ct)
 			n["ct_ok"] = true
-		main.on_changed("no"))
+		var calculo_mudou: bool = (
+			str(n["tipo"]) != antes["tipo"]
+			or not is_equal_approx(float(n["qp_i"]), antes["qp_i"])
+			or not is_equal_approx(float(n["qp_f"]), antes["qp_f"])
+			or not is_equal_approx(float(n["n"]), antes["n"])
+			or not is_equal_approx(float(n["e"]), antes["e"])
+			or not is_equal_approx(float(n["ct"]), antes["ct"])
+			or bool(n.get("ct_ok", true)) != antes["ct_ok"])
+		if calculo_mudou:
+			main.on_changed("no")
+		elif mudou_nome:
+			main.on_changed("visual"))
+	nome.text_changed.connect(func (_texto: String): dados_alterados["v"] = true)
 	_show(d)
 
 
@@ -391,11 +480,11 @@ func abrir_trecho(tid: int) -> void:
 	g1.add_child(_lbl("Extensão (m):"))
 	g1.add_child(ext)
 	g1.add_child(fx_ext)
-	g1.add_child(_lbl("Cota do terreno - jusante (m):"))
-	g1.add_child(_ro(main.fmt(b["ct"], 3)))
-	g1.add_child(Control.new())
 	g1.add_child(_lbl("Cota do terreno - montante (m):"))
 	g1.add_child(_ro(main.fmt(a["ct"], 3)))
+	g1.add_child(Control.new())
+	g1.add_child(_lbl("Cota do terreno - jusante (m):"))
+	g1.add_child(_ro(main.fmt(b["ct"], 3)))
 	g1.add_child(Control.new())
 	g1.add_child(_lbl("Declividade do terreno (m/m):"))
 	var lt := maxf(Net.comprimento(nodes, t), 0.01)
@@ -462,12 +551,12 @@ func abrir_trecho(tid: int) -> void:
 	var pmx := _num(t["pmax"], 3)
 	_linha(g4, "Profundidade máxima (m):", pmx, "0 = usa a profundidade máxima geral.")
 	var sit := _opt(Db.nomes(main.db, "situacoes"), str(t["situacao"]), 280)
-	_linha(g4, "Situação:", sit, "Define o layer do trecho na planta exportada em DXF.")
+	_linha(g4, "Situação:", sit, "Define o layer no DXF. Se selecionar Interceptor, aplica apenas neste trecho os critérios hidráulicos de interceptor; os demais mantêm os critérios de coletor.")
 	var crit := _opt(Calc.CRITERIOS, str(t.get("crit", "Global")), 280)
 	_linha(g4, "Critério de interpolação de cotas:", crit, "Global = critério escolhido na janela de dimensionamento.")
 	# --- Resultados
-	var prs := _vbox()
-	prs.name = "Resultados"
+	var prs := ScrollContainer.new()
+	prs.name = "Resultados hidráulicos"
 	tabs.add_child(prs)
 	var lr := Label.new()
 	lr.add_theme_font_override("font", main.fonte_mono())
@@ -501,23 +590,64 @@ func abrir_trecho(tid: int) -> void:
 		if not main.resultados_atuais:
 			s += "\n\n(Resultados desatualizados: dimensione novamente.)"
 		lr.text = s
+		if main.resultados_atuais:
+			lr.text = _criterios(t, r) + s
+	var estado_ui_trecho := {"nome": nome.text, "ext": ext.text, "fx_ext": fx_ext.button_pressed,
+		"d": dd.text, "fx_d": fx_d.button_pressed, "cc_m": ccm.text, "cc_j": ccj.text,
+		"fx_c": fx_c.button_pressed, "material": _opt_txt(mat), "escoramento": _opt_txt(esc),
+		"superficie": _opt_txt(sup), "aterro": _radio_val(at[1]), "recob": rec.text, "pmax": pmx.text,
+		"situacao": _opt_txt(sit), "crit": _opt_txt(crit)}
 	d.confirmed.connect(func():
-		t["nome"] = nome.text.strip_edges() if nome.text.strip_edges() != "" else str(t["nome"])
-		t["ext_fix"] = maxf(_n(ext), 0.01) if fx_ext.button_pressed else 0.0
-		t["d"] = maxf(_n(dd), 0.0)
-		t["fixa_d"] = fx_d.button_pressed and t["d"] > 0.0
-		t["cc_m"] = _n(ccm)
-		t["cc_j"] = _n(ccj)
-		t["fixa_cotas"] = fx_c.button_pressed
-		t["material"] = _opt_txt(mat)
-		t["escoramento"] = _opt_txt(esc)
-		t["superficie"] = _opt_txt(sup)
-		t["aterro"] = _radio_val(at[1]) == 0
-		t["recob"] = maxf(_n(rec), 0.0)
-		t["pmax"] = maxf(_n(pmx), 0.0)
-		t["situacao"] = _opt_txt(sit)
-		t["crit"] = _opt_txt(crit)
-		main.on_changed("trecho"))
+		var nome_novo := nome.text.strip_edges() if nome.text.strip_edges() != "" else str(t["nome"])
+		var ui_nome_mudou := nome.text != str(estado_ui_trecho["nome"])
+		var ui_ext_mudou := ext.text != str(estado_ui_trecho["ext"]) or fx_ext.button_pressed != bool(estado_ui_trecho["fx_ext"])
+		var ui_d_mudou := dd.text != str(estado_ui_trecho["d"]) or fx_d.button_pressed != bool(estado_ui_trecho["fx_d"])
+		var ui_ccm_mudou := ccm.text != str(estado_ui_trecho["cc_m"])
+		var ui_ccj_mudou := ccj.text != str(estado_ui_trecho["cc_j"])
+		var ui_fxc_mudou := fx_c.button_pressed != bool(estado_ui_trecho["fx_c"])
+		var ui_mat_mudou := _opt_txt(mat) != str(estado_ui_trecho["material"])
+		var ui_esc_mudou := _opt_txt(esc) != str(estado_ui_trecho["escoramento"])
+		var ui_sup_mudou := _opt_txt(sup) != str(estado_ui_trecho["superficie"])
+		var ui_aterro_mudou := _radio_val(at[1]) != int(estado_ui_trecho["aterro"])
+		var ui_rec_mudou := rec.text != str(estado_ui_trecho["recob"])
+		var ui_pmax_mudou := pmx.text != str(estado_ui_trecho["pmax"])
+		var ui_sit_mudou := _opt_txt(sit) != str(estado_ui_trecho["situacao"])
+		var ui_crit_mudou := _opt_txt(crit) != str(estado_ui_trecho["crit"])
+		if not (ui_nome_mudou or ui_ext_mudou or ui_d_mudou or ui_ccm_mudou or ui_ccj_mudou or ui_fxc_mudou or
+			ui_mat_mudou or ui_esc_mudou or ui_sup_mudou or ui_aterro_mudou or ui_rec_mudou or ui_pmax_mudou or ui_sit_mudou or ui_crit_mudou):
+			return
+		var antes := t.duplicate(true)
+		if ui_nome_mudou: t["nome"] = nome_novo
+		if ui_ext_mudou: t["ext_fix"] = maxf(_n(ext), 0.01) if fx_ext.button_pressed else 0.0
+		if ui_d_mudou:
+			t["d"] = maxf(_n(dd), 0.0)
+			t["fixa_d"] = fx_d.button_pressed and float(t["d"]) > 0.0
+		if ui_ccm_mudou: t["cc_m"] = _n(ccm)
+		if ui_ccj_mudou: t["cc_j"] = _n(ccj)
+		if ui_fxc_mudou: t["fixa_cotas"] = fx_c.button_pressed
+		if ui_mat_mudou: t["material"] = _opt_txt(mat)
+		if ui_esc_mudou: t["escoramento"] = _opt_txt(esc)
+		if ui_sup_mudou: t["superficie"] = _opt_txt(sup)
+		if ui_aterro_mudou: t["aterro"] = _radio_val(at[1]) == 0
+		if ui_rec_mudou: t["recob"] = maxf(_n(rec), 0.0)
+		if ui_pmax_mudou: t["pmax"] = maxf(_n(pmx), 0.0)
+		if ui_sit_mudou: t["situacao"] = _opt_txt(sit)
+		if ui_crit_mudou: t["crit"] = _opt_txt(crit)
+		var calculo_mudou := false
+		for campo in ["ext_fix", "d", "fixa_d", "cc_m", "cc_j", "fixa_cotas", "material", "escoramento", "superficie", "aterro", "recob", "pmax", "situacao", "crit"]:
+			var atual = t.get(campo)
+			var original = antes.get(campo)
+			if (atual is int or atual is float) and (original is int or original is float):
+				if not is_equal_approx(float(atual), float(original)):
+					calculo_mudou = true
+					break
+			elif atual != original:
+				calculo_mudou = true
+				break
+		if calculo_mudou:
+			main.on_changed("trecho")
+		elif str(t["nome"]) != str(antes["nome"]):
+			main.on_changed("visual"))
 	_show(d)
 
 
@@ -534,8 +664,12 @@ func abrir_dimensionamento() -> void:
 	var ajuda := Label.new()
 	ajuda.add_theme_font_size_override("font_size", 12)
 	var campos := {}
+	var textos_aplicados := {}
 	var reg := func(chave: String, w: Control, texto: String):
 		campos[chave] = w
+		w.name = chave
+		if w is LineEdit:
+			textos_aplicados[chave] = w.text
 		w.tooltip_text = texto
 		w.focus_entered.connect(func(): ajuda.text = texto)
 	# Dados de consumo
@@ -580,16 +714,16 @@ func abrir_dimensionamento() -> void:
 	var g := _grid(4)
 	gg[1].add_child(g)
 	var defs_g := [
-		["q_min", "Vazão Mínima (l/s):", 2, 1.0, "Descarga mínima de dimensionamento do condutor (NBR 9649: 1,5 l/s)."],
+		["q_min", "Vazão Mínima (l/s):", 2, 1.0, "O valor informado é aplicado ao cálculo, mesmo abaixo de 1,5 L/s; desvios do critério normativo são listados nas observações."],
 		["tensao_min", "Tensão Trativa Mínima (Pa):", 1, 1.0, "Mínimo para garantir a autolimpeza da rede, com a vazão inicial."],
 		["d_min", "Diâmetro Mínimo (mm):", 0, 1.0, "Menor diâmetro a adotar, conforme a disponibilidade de materiais."],
 		["v_max", "Velocidade Máxima (m/s):", 2, 1.0, "Admitida em função da resistência do material do coletor."],
 		["infiltracao", "Taxa de Infiltração (l/s/km):", 2, 1.0, "Contribuição compulsória do lençol freático."],
 		["degrau_min", "Alt. de Degrau Mínima (cm):", 0, 100.0, "Altura mínima de degrau adotada para reduzir a declividade do coletor."],
 		["recob_min", "Recobrimento Mínimo (m):", 2, 1.0, "Recobrimento mínimo sobre a geratriz superior do tubo."],
-		["degrau_max", "Alt. de Degrau Máxima (cm):", 0, 100.0, "Acima deste desnível no PV é necessário tubo de queda."],
+		["degrau_max", "Alt. de Degrau Máxima (cm):", 0, 100.0, "Diferença positiva entre a cota de chegada e a saída indica degrau até este limite. Acima dele, indica tubo de queda."],
 		["prof_max", "Profundidade Máxima (m):", 2, 1.0, "Acima dela é gerada uma observação na planilha de observações."],
-		["i_min_constr", "Declividade Mínima Construtiva (m/m):", 4, 1.0, "Menor declividade executável em obra; imposta só se a calculada for menor."],
+		["i_min_constr", "Declividade Mínima (m/m):", 5, 1.0, "Valor abaixo de 0,00455 m/m substitui a declividade normativa no cálculo; cada trecho fora da NBR é indicado nas observações."],
 		["dist_max_pv", "Distância Máx. entre PVs (m):", 1, 1.0, "Trechos mais longos geram aviso no traçado e observação no cálculo."]]
 	var fatores := {}
 	for df in defs_g:
@@ -598,8 +732,8 @@ func abrir_dimensionamento() -> void:
 		g.add_child(le)
 		reg.call(df[0], le, df[4])
 		fatores[df[0]] = df[3]
-	var numauto := _chk("Numeração automática de PVs e trechos", bool(p["num_auto"]))
-	reg.call("num_auto", numauto, "Renumera PVs, trechos e coletores no padrão de redes de esgoto (coletor 1 = maior conjunto contíguo).")
+	var numauto := _chk("Renumerar nós, coletores e trechos ao dimensionar", bool(p["num_auto"]))
+	reg.call("num_auto", numauto, "")
 	gg[1].add_child(numauto)
 	# Critérios
 	var pcr := _vbox(8)
@@ -614,8 +748,18 @@ func abrir_dimensionamento() -> void:
 	var ga := _grupo("Ajuste de rugosidade pela velocidade")
 	ga[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hc.add_child(ga[0])
-	var ra := _radios(["Inferior (otimista)", "Superior (pessimista)", "Utiliza o valor do banco de dados"], int(p["ajuste_rug"]))
+	var ajuste_inicial := int(p["ajuste_rug"])
+	if ajuste_inicial in [3, 4] and int(p["metodo"]) != 0:
+		ajuste_inicial = 2
+	var ra := _radios(["Inferior (otimista)", "Superior (pessimista)", "Utiliza o valor do banco de dados", "NBR 9649 (Manning n = 0,013)", "NBR 14486:2000 (Manning n = 0,010)"], ajuste_inicial)
 	ga[1].add_child(ra[0])
+	ra[1][3].disabled = int(p["metodo"]) != 0
+	ra[1][4].disabled = int(p["metodo"]) != 0
+	rm[1][0].toggled.connect(func (ativo: bool):
+		ra[1][3].disabled = not ativo
+		ra[1][4].disabled = not ativo
+		if not ativo and (ra[1][3].button_pressed or ra[1][4].button_pressed):
+			ra[1][2].button_pressed = true)
 	var gc := _grupo("Ajuste de Cotas Intermediárias")
 	pcr.add_child(gc[0])
 	var rc := _radios(["Utiliza somente as cotas de PV's", "Interpola nas curvas de nível", "Interpola nos pontos cotados"], int(p["cotas_interm"]))
@@ -625,7 +769,22 @@ func abrir_dimensionamento() -> void:
 	var hk := _hbox(24)
 	gc[1].add_child(hk)
 	var plast := _chk("Rede 100% Plástico", bool(p["rede_plastica"]))
-	plast.tooltip_text = "Atribui automaticamente TIL radial de PVC aos PVs e calcula curvas, tampões e reduções."
+	var estado_14486 := {"ativo": int(p.get("ajuste_rug", 0)) == 4,
+		"anterior": bool(p.get("rede_plastica_pre_14486", p.get("rede_plastica", false)))}
+	var atualizar_perfil := func ():
+		var ativo: bool = ra[1][4].button_pressed
+		if ativo and not bool(estado_14486["ativo"]):
+			estado_14486["anterior"] = plast.button_pressed
+			plast.button_pressed = true
+		elif not ativo and bool(estado_14486["ativo"]):
+			plast.button_pressed = bool(estado_14486["anterior"])
+		estado_14486["ativo"] = ativo
+		plast.disabled = ativo
+	for rb in ra[1]:
+		rb.toggled.connect(func (_pressed: bool): atualizar_perfil.call())
+	plast.button_pressed = true if estado_14486["ativo"] else plast.button_pressed
+	plast.disabled = bool(estado_14486["ativo"])
+	plast.tooltip_text = "Atribui acessórios plásticos aos PVs. No perfil NBR 14486, os trechos precisam estar identificados como PVC e materiais incompatíveis bloqueiam o cálculo."
 	hk.add_child(plast)
 	var escauto := _chk("Definição automática do escoramento", bool(p["escoramento_auto"]))
 	escauto.tooltip_text = "Escolhe o escoramento pela profundidade da vala (faixas do banco de dados)."
@@ -654,10 +813,14 @@ func abrir_dimensionamento() -> void:
 	v.add_child(ajuda)
 	ajuda.text = "Preencha os dados e clique em Inicia para dimensionar a rede."
 	var aplica := func():
+		var antes := p.duplicate(true)
 		for k in campos.keys():
 			var w = campos[k]
 			if w is LineEdit:
-				p[k] = main.num(w.text) / float(fatores.get(k, 1.0))
+
+				if w.text != textos_aplicados[k]:
+					p[k] = main.num(w.text) / float(fatores.get(k, 1.0))
+					textos_aplicados[k] = w.text
 			elif w is CheckBox:
 				p[k] = w.button_pressed
 		for k in ["pop_ini", "pop_fin", "qpc_ini", "qpc_fin", "c_ini", "c_fin", "q_min", "d_min", "infiltracao", "recob_min",
@@ -666,33 +829,106 @@ func abrir_dimensionamento() -> void:
 		for k in ["k1", "k2_ini", "k2_fin"]:
 			p[k] = maxf(float(p[k]), 1.0)
 		p["metodo"] = _radio_val(rm[1])
-		p["ajuste_rug"] = _radio_val(ra[1])
+		var ajuste_novo := _radio_val(ra[1])
+		if ajuste_novo == 4:
+			p["rede_plastica_pre_14486"] = bool(estado_14486["anterior"])
+			p["rede_plastica"] = true
+		else:
+			p["rede_plastica"] = plast.button_pressed
+		p["ajuste_rug"] = ajuste_novo
 		p["cotas_interm"] = _radio_val(rc[1])
-		p["rede_plastica"] = plast.button_pressed
 		p["escoramento_auto"] = escauto.button_pressed
-		main.marcar_alterado()
-	d.add_button("Inicia", false, "inicia")
-	d.custom_action.connect(func(acao):
-		if acao != "inicia":
-			return
+
+		if p != antes:
+			main.marcar_alterado()
+	var salvar_apos_calculo := {"ativo": false}
+	var executar_dimensionamento := func ():
 		aplica.call()
 		var res: Dictionary = main.executar_calculo()
-		var alertas: Array = res.get("alertas", [])
-		if not alertas.is_empty():
-			main.alertar("Alertas da rede", main.texto_alertas(alertas))
+		if bool(salvar_apos_calculo["ativo"]) and main.current_path != "":
+			salvar_apos_calculo["ativo"] = false
+			main._save_to(main.current_path, false)
 		estado["luz"] = res.get("luz", "vermelha")
 		luzes.queue_redraw()
 		arq.text = "Arquivo de Resultados: %s" % main.ultimo_res
 		var n_obs: int = res.get("obs", []).size()
-		if str(estado["luz"]) == "verde" and not alertas.is_empty():
-			ajuda.text = "Dimensionamento concluído sem restrições hidráulicas, com %d alerta(s) da rede (Planilha de Observações)." % alertas.size()
-		elif str(estado["luz"]) == "verde":
+		if str(estado["luz"]) == "verde":
 			ajuda.text = "Dimensionamento concluído sem problemas."
 		elif str(estado["luz"]) == "amarela":
 			ajuda.text = "Dimensionamento concluído com %d observação(ões). Veja a Planilha de Observações (botão OBS)." % n_obs
 		else:
 			ajuda.text = "O cálculo não pôde ser concluído: %s" % " ".join(PackedStringArray(res.get("erros", ["verifique a rede."])))
-		d.ok_button_text = "OK")
+		var resumo_orgaos: String = main.resumo_desniveis(res)
+		if not resumo_orgaos.is_empty():
+			ajuda.text += "\n" + resumo_orgaos
+		d.ok_button_text = "OK"
+	var preparar_dimensionamento := func ():
+		var interf: Dictionary = main.proj.get("interferencias", {})
+		var tem_dados: bool = (not main.proj.get("nodes", []).is_empty() or not main.proj.get("trechos", []).is_empty()
+			or main.topo.tem_curvas() or main.topo.tem_pontos() or not main.topo.ruas.is_empty()
+			or not interf.get("feicoes", []).is_empty())
+		if main.current_path != "" or not main.dirty or not tem_dados:
+			executar_dimensionamento.call()
+			return
+		var salvar := ConfirmationDialog.new()
+		salvar.title = "Projeto ainda não salvo"
+		salvar.dialog_text = "Este projeto ainda não foi salvo. Como deseja continuar?"
+		salvar.ok_button_text = "Salvar e calcular"
+		salvar.cancel_button_text = "Cancelar"
+		salvar.add_button("Calcular sem salvar", false, "calcular_sem_salvar")
+		d.add_child(salvar)
+		salvar.confirmed.connect(func ():
+			salvar.hide()
+			var seletor := FileDialog.new()
+			seletor.access = FileDialog.ACCESS_FILESYSTEM
+			seletor.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+			seletor.title = "Salvar projeto antes do dimensionamento"
+			seletor.current_dir = main._data_dir()
+			seletor.current_file = main._safe_name() + ".oesg"
+			seletor.add_filter("*.oesg ; Projeto OpenEsg")
+			seletor.add_filter("*.gpkg ; GeoPackage")
+			seletor.add_filter("*.esg ; Projeto ESG")
+			seletor.file_selected.connect(func (path: String):
+				if path.get_extension() == "":
+					path += ".oesg"
+				if main._save_to(path, false):
+					salvar_apos_calculo["ativo"] = true
+					executar_dimensionamento.call())
+			d.add_child(seletor)
+			seletor.popup_centered_clamped(Vector2i(900, 560)))
+		salvar.custom_action.connect(func (acao: String):
+			if acao == "calcular_sem_salvar":
+				salvar.hide()
+				executar_dimensionamento.call())
+		salvar.canceled.connect(func (): salvar.hide())
+		salvar.visibility_changed.connect(func ():
+			if not salvar.visible:
+				salvar.queue_free())
+		_show(salvar)
+	d.add_button("Inicia", false, "inicia")
+	d.custom_action.connect(func (acao):
+		if acao != "inicia":
+			return
+		var afetados: Array[String] = []
+		if plast.button_pressed and _radio_val(ra[1]) != 4:
+			for trecho in main.proj.get("trechos", []):
+				var material := str(trecho.get("material", ""))
+				if material != "" and not Db.material_plastico(material):
+					afetados.append(str(trecho.get("nome", "?")))
+		if not afetados.is_empty():
+			var aviso := ConfirmationDialog.new()
+			aviso.title = "Rede 100% plástica"
+			aviso.dialog_text = "Os trechos %s estão cadastrados com material não plástico. Ao continuar, o material deles será alterado para PVC, e essa mudança também ficará no projeto salvo. Deseja continuar?" % ", ".join(afetados)
+
+
+			d.add_child(aviso)
+			aviso.confirmed.connect(func (): preparar_dimensionamento.call())
+			aviso.visibility_changed.connect(func ():
+				if not aviso.visible:
+					aviso.queue_free())
+			_show(aviso)
+		else:
+			preparar_dimensionamento.call())
 	d.confirmed.connect(func(): aplica.call())
 	_show(d)
 
@@ -758,9 +994,9 @@ func abrir_tracado() -> void:
 	_show(d)
 
 
-func abrir_exibicao_dxf(aba := 0, ao_exportar := Callable()) -> void:
+func abrir_exibicao_dxf(aba := 0, ao_exportar := Callable()) -> AcceptDialog:
 	var o: Dictionary = main.opts
-	var d := _dlg("Exibição de DXF's", Vector2i(520, 300))
+	var d := _dlg("Exibição", Vector2i(520, 300))
 	var tabs := TabContainer.new()
 	tabs.custom_minimum_size = Vector2(500, 260)
 	d.add_child(tabs)
@@ -772,7 +1008,8 @@ func abrir_exibicao_dxf(aba := 0, ao_exportar := Callable()) -> void:
 	pt.add_child(h1)
 	var gd := _grupo("Desenho")
 	h1.add_child(gd[0])
-	var rd := _radios(["Desenho Normal", "Desenho Rápido", "Não desenha"], int(o.get("topo_desenho", 0)))
+	var desenho_inicial := 1 if int(o.get("topo_desenho", 0)) == 2 else 0
+	var rd := _radios(["Desenha", "Não desenha"], desenho_inicial)
 	gd[1].add_child(rd[0])
 	var gt := _grupo("Texto")
 	h1.add_child(gt[0])
@@ -850,8 +1087,14 @@ func abrir_exibicao_dxf(aba := 0, ao_exportar := Callable()) -> void:
 		for k in 3:
 			tabs.set_tab_disabled(k, true)
 		d.ok_button_text = "OK"
-	d.confirmed.connect(func():
-		o["topo_desenho"] = _radio_val(rd[1])
+		var modo := Label.new()
+		modo.name = "ModoExportacaoDXF"
+		modo.custom_minimum_size = Vector2(230, 0)
+		modo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		modo.text = "Planta com resultados hidráulicos aprovados e atualizados." if main.motivo_bloqueio() == "" else "Exportação do traçado atual, sem resultados hidráulicos. Use Ctrl+D para incluir o dimensionamento."
+		ges[1].add_child(modo)
+	var aplicar := func ():
+		o["topo_desenho"] = 0 if _radio_val(rd[1]) == 0 else 2
 		o["topo_texto"] = ctx.button_pressed
 		o["topo_legenda"] = cleg.button_pressed
 		o["topo_leg_int"] = ints[_radio_val(rl[1])]
@@ -867,25 +1110,34 @@ func abrir_exibicao_dxf(aba := 0, ao_exportar := Callable()) -> void:
 		o["exp_escala"] = maxf(_n(escala), 1.0)
 		main.salvar_config()
 		main.plan.redesenhar()
+	if not ao_exportar.is_valid():
+		d.add_button("Aplicar", false, "aplicar")
+		d.custom_action.connect(func (acao: String):
+			if acao == "aplicar":
+				aplicar.call())
+	d.confirmed.connect(func ():
+		aplicar.call()
 		if ao_exportar.is_valid():
 			ao_exportar.call())
 	_show(d)
+	return d
 
 
 func abrir_cotas() -> void:
 	var o: Dictionary = main.opts
-	var d := _dlg("Cálculo Automático de Cotas", Vector2i(470, 330))
+	var d := _dlg("Interpolador CT", Vector2i(470, 380))
 	var v := _vbox()
 	d.add_child(v)
 	var gm := _grupo("Modo do Traçado")
 	v.add_child(gm[0])
-	var modos := ["none", "cc", "prx", "int"]
+	var modos := ["none", "cc", "prx", "int", "mde"]
 	var rm := _radios(["Sem cálculo automático de cotas", "Fixar cotas e coordenadas", "Fixar cota do ponto mais próximo",
-		"Interpolação de cotas nas curvas de nível"], maxi(modos.find(str(o.get("cota_modo", "int"))), 0))
+		"Interpolação de cotas nas curvas de nível", "Usar cota do pixel do MDE GeoTIFF"], maxi(modos.find(str(o.get("cota_modo", "int"))), 0))
 	gm[1].add_child(rm[0])
 	rm[1][1].disabled = not main.topo.tem_pontos()
 	rm[1][2].disabled = not main.topo.tem_pontos()
 	rm[1][3].disabled = not main.topo.tem_curvas()
+	rm[1][4].disabled = main.topo.mde == null
 	var gp := _grupo("Parâmetros para interpolação nas curvas de nível")
 	v.add_child(gp[0])
 	var g := _grid()
@@ -914,7 +1166,7 @@ func abrir_cotas() -> void:
 
 func abrir_recalcular() -> void:
 	var o: Dictionary = main.opts
-	var d := _dlg("Recalcular Cotas", Vector2i(560, 330))
+	var d := _dlg("Recalcular Cotas", Vector2i(560, 370))
 	var v := _vbox()
 	d.add_child(v)
 	var h := _hbox(16)
@@ -928,11 +1180,12 @@ func abrir_recalcular() -> void:
 	h.add_child(gc[0])
 	var tc: bool = main.topo.tem_curvas()
 	var tp: bool = main.topo.tem_pontos()
-	var rc := _radios(["Curvas de Nível", "Pontos Cotados", "Curvas de Nível e Pontos Cotados"], 0 if tc else 1)
+	var rc := _radios(["Curvas de Nível", "Pontos Cotados", "Curvas de Nível e Pontos Cotados", "MDE GeoTIFF (pixel do PV)"], 0 if tc else (1 if tp else 3))
 	gc[1].add_child(rc[0])
 	rc[1][0].disabled = not tc
 	rc[1][1].disabled = not tp
 	rc[1][2].disabled = not (tc and tp)
+	rc[1][3].disabled = main.topo.mde == null
 	var g := _grid()
 	v.add_child(g)
 	var raio := _num(o.get("raio", 100.0), 2)
@@ -955,9 +1208,9 @@ func abrir_recalcular() -> void:
 		o["raio_pontos"] = maxf(_n(rp), 0.1)
 		main.salvar_config()
 		main.recalcular_cotas(_radio_val(rr[1]) == 0, _radio_val(rc[1]) + 1))
-	if not tc and not tp:
+	if not tc and not tp and main.topo.mde == null:
 		d.get_ok_button().disabled = true
-		nota.text = "Leia antes uma base topográfica (DXF de topografia ou de pontos cotados)."
+		nota.text = "Adicione uma camada vetorial com cotas ou um MDE GeoTIFF antes de recalcular."
 	_show(d)
 
 
@@ -1085,6 +1338,21 @@ func abrir_layers(titulo: String, arquivo: String, info: Dictionary, preferidos:
 	_show(d)
 
 
+func abrir_campo_elevacao(caminho: String, campos: Array, cb: Callable) -> void:
+	var d := _dlg("Campo de elevação", Vector2i(480, 190))
+	var v := _vbox()
+	d.add_child(v)
+	v.add_child(_lbl("Arquivo: %s" % caminho.get_file()))
+	v.add_child(_lbl("Selecione o atributo que contém a cota. Se a geometria tiver Z, essa coordenada será usada automaticamente."))
+	var opt := OptionButton.new()
+	for campo in campos: opt.add_item(str(campo))
+	if opt.item_count > 0: opt.select(0)
+	v.add_child(opt)
+	d.confirmed.connect(func (): cb.call(str(opt.get_item_text(opt.selected))))
+	d.get_ok_button().text = "Continuar"
+	_show(d)
+
+
 # ------------------------------------------------------------------ banco de dados (manual cap. 6)
 
 func abrir_banco() -> void:
@@ -1182,7 +1450,7 @@ func abrir_banco() -> void:
 			tabelas[k].call())
 	var rod := _hbox()
 	v.add_child(rod)
-	var nota := _lbl("Os preços são apenas referências de mercado: atualize-os para valores reais.")
+	var nota := _lbl("Preços unitários iguais a zero estão pendentes de pesquisa e cadastro; preencha antes de usar o orçamento.")
 	nota.add_theme_font_size_override("font_size", 12)
 	nota.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rod.add_child(nota)
@@ -1222,6 +1490,19 @@ func abrir_perfil(rows: Array, titulo: String) -> void:
 	pv.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	pv.set_data(rows, titulo)
 	v.add_child(pv)
+	var ajuda := _lbl("Clique no perfil para localizar o trecho na planta. Passe o mouse para consultar cotas e contribuições.")
+	if rows.any(func (r): return not r.get("cruzamentos", []).is_empty()):
+		ajuda.text = "Interferências em laranja • Losango na cota cadastrada ou interpolada • Triângulo sem cota. Clique no trecho para localizar."
+	ajuda.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(ajuda)
+	var origem: Dictionary = main.results
+	pv.localizar.connect(func (tid: int):
+		if main.resultados_atuais and is_same(origem, main.results):
+			main._mostrar("tracado")
+			main.plan.localizar_trechos([tid])
+			w.queue_free()
+		else:
+			ajuda.text = "A rede mudou. Reabra o perfil atualizado.")
 	var sai := PopupMenu.new()
 	sai.name = "Saídas"
 	sai.add_item("Salvar imagem (PNG)…", 0)
@@ -1382,14 +1663,15 @@ func abrir_registro() -> void:
 			c.visibility_changed.connect(func():
 				if not c.visible:
 					c.queue_free())
-			main.add_child(c)
+
+			d.add_child(c)
 			c.popup_centered())
 	_show(d)
 
 
 # ------------------------------------------------------------------ ajuda
 
-const AJUDA := """[b]DimEsgoto — comandos do traçado[/b]
+const AJUDA := """[b]OpenEsg - comandos do traçado[/b]
 
 [table=4]
 [cell][b]Comando[/b][/cell][cell][b]Na área vazia[/b][/cell][cell][b]Sobre o nó[/b][/cell][cell][b]Sobre o trecho (caixa da seta)[/b][/cell]
@@ -1401,31 +1683,35 @@ const AJUDA := """[b]DimEsgoto — comandos do traçado[/b]
 [/table]
 
 • O traçado de cada coletor é feito sempre de [b]montante para jusante[/b]. Para criar um afluente, termine o traçado clicando (botão 1) sobre um nó existente.
-• Regras da rede: o afluente só pode ser ligado a um PV que já tenha saída (trecho de jusante), e cada PV recebe no máximo 3 trechos. Ligações fora dessas regras são recusadas com um aviso.
-• Ao ligar um trecho num TL de início de rede, o programa pergunta se ele passa a ser poço de visita (PV), poço de inspeção (PI) ou TIL de passagem. Cancelar desiste da ligação. Um nó que passa a receber 2 ou 3 trechos vira PV automaticamente.
+• Ao ligar um trecho num TL, o programa pergunta qual dispositivo ele passa a ser: TIL de passagem, poço de inspeção (PI) ou poço de visita (PV). Cancelar desiste da ligação. Um nó que passa a receber 2 ou 3 trechos vira PV automaticamente.
 • Logo depois de traçar, a extensão do trecho aparece em vermelho junto a ele. Depois de dimensionar, o rótulo mostra também o diâmetro e a declividade.
+• Regras da rede: o afluente só pode ser ligado a um PV que já tenha saída (trecho de jusante), e cada PV recebe no máximo 3 trechos. Ligações fora dessas regras são recusadas com um aviso.
 • Caixa de seleção: arraste o botão 1 numa área vazia; entra tudo o que estiver inteiramente dentro da caixa (nós e trechos com os dois nós dentro). Ctrl soma à seleção. Esc desfaz a seleção.
 • Del apaga a seleção, sempre com confirmação. Apagar um ponto intermediário une os dois trechos; nós que ficam sem trechos saem junto, sem deixar resíduos. Não é possível apagar o trecho de jusante de um PV que recebe dois ou mais trechos, nem um PV com duas ou mais chegadas, porque esses trechos ficariam sem saída.
 • Roda do mouse: zoom no cursor. Botão do meio: desloca a vista. Esc: cancela o comando. Para inserir um nó no meio de um trecho, use Trechos › Divide trecho.
 • OSNAP (F10, botão na barra inferior): magnetismo. Perto de um PV, ponto cotado, vértice de rua, curva de nível ou rua, o cursor gruda no elemento, que aparece marcado em verde com o nome. Um PV colocado sobre um ponto cotado recebe a cota dele; sobre uma curva, a cota da curva, sem interpolação.
 • ORTO (F9): o trecho em traçado e o nó arrastado ficam só na horizontal ou na vertical. O osnap tem prioridade sobre o orto.
-• Durante o traçado, o círculo azul em volta do cursor é o raio de busca da interpolação (Opções › Cálculo automático de cotas). As retas cinzas e a reta magenta mostram as curvas usadas, e o texto mostra a cota que o próximo PV vai receber.
-• Ao dimensionar, um alerta avisa se há trechos isolados, que não deságuam na rede principal, trechos com terreno sem caimento e TLs no meio da rede (projetos antigos). O cálculo é feito assim mesmo, e os alertas ficam na Planilha de Observações.
-• A planta com resultados (Arquivos › Exporta planta para DXF) só sai com o resultado aprovado e atualizado. Para exportar só o traçado, use Arquivos › Exporta traçado para DXF (sem resultados).
+• Durante o traçado, o círculo azul em volta do cursor é o raio de busca da interpolação (Cálculos > Interpolador CT). As retas cinzas e a reta magenta mostram as curvas usadas, e o texto mostra a cota que o próximo PV vai receber.
+• Ao dimensionar, trechos isolados (sem deságue na rede principal), trechos com terreno sem caimento e TLs no meio da rede (projetos antigos) são listados na Planilha de Observações; o cálculo continua sem abrir uma janela de alerta.
+• A planta com resultados só sai com o resultado aprovado e atualizado. Sem isso, a exportação da planta gera só o traçado, sem resultados hidráulicos, e avisa o motivo.
 • Arquivos › Importa rede de DXF… lê linhas e polilinhas dos layers escolhidos como coletores (desenhados de montante para jusante). Arquivos › Cadastro e SIG › Exporta rede (GeoPackage)… gera um .gpkg com as camadas de PVs e trechos.
-• Cotas do terreno: com base topográfica carregada (Arquivos › Lê DXF…), o modo do traçado (C+C, PRX, INT na barra inferior) calcula a cota de cada nó criado. Nós sem cota confirmada ficam com um X vermelho.
+• Cotas do terreno: adicione curvas de nível, pontos cotados ou MDE GeoTIFF pelo menu Camada. O modo do traçado (C+C, PRX, INT ou MDE na barra inferior) calcula a cota de cada PV criado. Para curvas sem elevação em Z, escolha o atributo de cota; pontos cotados precisam ser geometria Point com Z ou atributo numérico de elevação. PVs sem cota confirmada ficam com um X vermelho.
+
+• Arquivos > Salva como permite guardar o projeto completo em OpenEsg (.oesg, padrão), GeoPackage (.gpkg) ou ESG (.esg). Abra qualquer um desses formatos pelo comando Lê para continuar a edição; o arquivo inclui rede, topografia, parâmetros, cadastros e resultados. As camadas pvs e trechos ficam disponíveis para consulta no QGIS. Alterações externas nessas camadas não são sincronizadas com o projeto interno.
+
+• No dimensionamento, marque Renumerar nós, coletores e trechos ao dimensionar para adotar o padrão 1-1, 1-2 etc. no coletor mais extenso. Seus afluentes diretos são os coletores 2, 3 etc., na ordem das ligações de montante para jusante; depois vêm os afluentes desses coletores. O traçado inicial usa nomes provisórios T1, T2 etc.
 
 [b]Teclas de atalho[/b]
 Ctrl+N novo • F2 salva • Ctrl+T traçado • Ctrl+E planilhas • Ctrl+D dimensionamento • F5 localizar • F3 localizar próxima
 Ctrl+Z desfazer • Ctrl+Y ou Ctrl+Shift+Z refazer
 Ctrl+I / Ctrl+O zoom • Ctrl+0 sem zoom • Ctrl+U último zoom • Ctrl+J janela • Ctrl+P pan • Ctrl+A ajuste máximo • Ctrl+R redesenha
-Ctrl+L traçado da rede • Ctrl+X exibição de DXF's • Ctrl+S cálculo automático de cotas • F6 / F7 / F8 modos de cota • F9 orto • F10 osnap
-
-[b]Registro de erros[/b]
-Ajuda › Registro de erros… (ou o aviso vermelho na barra de status) mostra cada erro com o local no código, o rastreio e as últimas ações feitas antes dele. Os arquivos ficam na pasta de dados do usuário (Linux: ~/.local/share/godot/app_userdata/DimEsgoto/logs) e ocupam no máximo cerca de 10 MB: o registro é rotacionado, erros repetidos são contados em vez de gravados de novo e os arquivos mais antigos são apagados automaticamente.
+Ctrl+L traçado da rede • Ctrl+X Exibição • Ctrl+S Interpolador CT • F6 / F7 / F8 modos de cota • F9 orto • F10 osnap
 
 [b]Atualizações[/b]
-Ao abrir, o programa procura versão nova no GitHub. Se houver, ele mostra as novidades e pergunta antes de instalar: baixa, confere a assinatura e troca o executável, e a versão nova vale a partir da próxima abertura. Ajuda › Verificar atualizações… procura na hora; Ajuda › Verificar atualizações ao abrir liga ou desliga a busca automática. Deixe a pasta do programa num lugar onde você possa gravar (Documentos, Área de Trabalho).
+Ao abrir, o programa procura versão nova no GitHub. Se houver, ele mostra as novidades e pergunta antes de instalar: baixa, confere a assinatura e troca o executável, e a versão nova vale a partir da próxima abertura. Ajuda › Verificar atualizações… procura na hora; Ajuda › Verificar atualizações ao abrir liga ou desliga a procura automática.
+
+[b]Registro de erros[/b]
+Ajuda › Registro de erros… (ou o aviso vermelho na barra de status) mostra cada erro com o local no código, o rastreio e as últimas ações feitas antes dele. Os arquivos ficam na pasta de dados do usuário (Windows: %APPDATA%\\OpenEsg\\logs; Linux: ~/.local/share/OpenEsg/logs) e ocupam no máximo cerca de 10 MB: o registro é rotacionado, erros repetidos são contados em vez de gravados de novo e os arquivos mais antigos são apagados automaticamente.
 
 [b]Planilhas[/b]
 Colunas brancas são editáveis; amarelas, só leitura. Clique numa célula já selecionada para editar. Botão 2 nas colunas de lista (tipo do nó, material, superfície, escoramento, situação, critério) abre as opções do banco de dados e aplica a todas as células selecionadas da coluna. Ctrl+C / Ctrl+V copiam e colam blocos de células (também com Excel/LibreOffice). As primeiras colunas (coletor, trecho, PV e extensão) ficam fixas ao rolar para a direita. A barra acima das planilhas exporta a aba atual em CSV, XLSX, HTML ou PDF, ou todas as planilhas numa pasta de trabalho XLSX.
@@ -1455,3 +1741,245 @@ func abrir_ajuda(qual: String) -> void:
 	rt.text = AJUDA if qual != "como" else COMO_USAR
 	d.add_child(rt)
 	_show(d)
+
+
+
+func converter_tl(nome: String, aplicar: Callable) -> void:
+	var d := _dlg("Converter terminal de limpeza", Vector2i(500, 180), "Converter e conectar")
+	var v := _vbox()
+	d.add_child(v)
+	v.add_child(_lbl("O TL %s passará a receber um trecho de montante.\nEscolha o dispositivo para esta ligação:" % nome))
+	var op := _opt(["TIL de passagem", "Poço de inspeção (PI)", "Poço de visita (PV)"], "TIL de passagem", 340)
+	v.add_child(op)
+	v.add_child(_lbl("TIL de passagem: custo a cadastrar no banco de dados."))
+	d.confirmed.connect(func ():
+		aplicar.call(["TP", "PI", "PV"][op.selected]))
+	_show(d)
+
+
+
+
+
+
+func _par(nome: String, a: float, b: float) -> String:
+	return "%-29s %11s %11s\n" % [nome, main.fmt(a, 3), main.fmt(b, 3)]
+
+
+func _balanco_no(n: Dictionary) -> String:
+	var s := "%-29s %11s %11s\n" % ["BALANÇO (L/s)", "Início", "Fim"]
+	var qi := float(n.qp_i)
+	var qf := float(n.qp_f)
+	var saida := ""
+	for r in main.results.rows.values():
+		if int(r.nf) == int(n.id):
+			s += _par("Entrada " + str(r.nome), r.qj_i, r.qj_f)
+			qi += float(r.qj_i)
+			qf += float(r.qj_f)
+		if int(r.ni) == int(n.id):
+			saida = str(r.nome)
+	s += _par("Contribuição pontual", n.qp_i, n.qp_f)
+	s += _par("Total no nó", qi, qf)
+	return s + ("Fim da rede" if saida.is_empty() else "Saída para " + saida) + "  •  Sem piso hidráulico\n\n"
+
+
+func _criterios(t: Dictionary, r: Dictionary) -> String:
+	var p: Dictionary = main.proj.params
+	var perfil: String = ["Otimista", "Pessimista", "Banco de dados", "NBR 9649", "NBR 14486"][int(p.get("ajuste_rug", 0))]
+	var metodo := "Manning" if int(p.metodo) == 0 else "Universal"
+	if Calc.eh_interceptor(t):
+		perfil = "Interceptor • NBR 12207"
+		metodo = "Manning"
+	var s := "%s  •  %s\n" % [perfil, metodo]
+	s += "%-29s %11s %11s\n" % ["VAZÕES (L/s)", "Início", "Fim"]
+	s += _par("Real a jusante", r.qj_i, r.qj_f) + _par("Dimensionamento", r.qd_i, r.qd_f)
+	s += "Declividades (m/m)\nTerreno %s   Mínima %s   Adotada %s\n" % [main.fmt((r.ct_m - r.ct_j) / r.L, 6), main.fmt(r.imin, 6), main.fmt(r.i, 6)]
+	if not r.has("causa"):
+		return s + "Recalcule para obter os critérios detalhados.\n\n"
+	s += "Motivo: %s\n" % r.causa
+	if r.ajuste_montante > 0.0005:
+		s += "Compensação de montante: %s m\n" % main.fmt(r.ajuste_montante, 3)
+	if r.ajuste_terreno > 0.0005:
+		s += "Aprofundamento por cotas intermediárias: %s m\n" % main.fmt(r.ajuste_terreno, 3)
+	s += "Variação de profundidade (jusante − montante): %s m\n" % main.fmt(r.pc_j - r.pc_m, 3)
+	s += "\nVERIFICAÇÕES                 Calculado     Limite\n"
+	for item in [["Arraste (Pa)", r.sigma, r.tensao_min_aplicada, "≥", r.sigma >= r.tensao_min_aplicada],
+			["Y/D final", r.yd_f, r.lim, "≤", r.yd_f <= r.lim + 1e-9],
+			["Velocidade (m/s)", r.v_f, p.v_max, "≤", r.v_f <= p.v_max + 1e-6],
+			["Recobrimento (m)", minf(r.rec_m, r.rec_j), r.rec_exigido, "≥", minf(r.rec_m, r.rec_j) >= r.rec_exigido - 0.005],
+			["Profundidade (m)", maxf(r.pc_m, r.pc_j), r.prof_limite, "≤", maxf(r.pc_m, r.pc_j) <= r.prof_limite + 1e-6],
+			["I de verificação", r.i, r.imin_verificacao, "≥", r.i >= r.imin_verificacao - 1e-9]]:
+		var casas := 6 if item[0] == "I de verificação" else 4
+		s += "%-7s %-18s %10s %s %10s\n" % ["Atende" if item[4] else "Falha", item[0], main.fmt(item[1], casas), item[3], main.fmt(item[2], casas)]
+	return s + "\n"
+
+
+func abrir_lote() -> void:
+	var ids: Array = main.plan.marked.keys()
+	if ids.is_empty():
+		mensagem("Propriedades em lote", "Selecione trechos com Ctrl + clique ou um coletor com Shift + clique.")
+		return
+	var d := _dlg("Propriedades em lote • %d trecho%s" % [ids.size(), "" if ids.size() == 1 else "s"], Vector2i(535, 380), "Revisar")
+	d.dialog_hide_on_ok = false
+	var caixa := _vbox()
+	d.add_child(caixa)
+	caixa.add_child(_lbl("Somente as propriedades marcadas serão aplicadas."))
+	var g := _grid()
+	caixa.add_child(g)
+	var campos := {}
+	var base: Dictionary = Net.trecho_map(main.proj)[ids[0]]
+	for spec in [["material", "Material", "materiais"], ["superficie", "Pavimento", "pavimentos"],
+			["escoramento", "Escoramento", "escoramentos"], ["situacao", "Situação", "situacoes"],
+			["crit", "Interpolação", "crit"], ["aterro", "Aterro compactado", "aterro"],
+			["recob", "Recobrimento mínimo (m)", ""], ["pmax", "Profundidade máxima (m)", ""]]:
+		var chave: String = spec[0]
+		var marca := _chk(spec[1], false)
+		var campo: Control
+		if spec[2] == "":
+			campo = _num(base[chave], 3)
+		elif chave == "aterro":
+			campo = _opt(["Não", "Sim"], "Sim" if base.aterro else "Não")
+		else:
+			var opcoes: Array = Calc.CRITERIOS if chave == "crit" else Db.nomes(main.db, spec[2])
+			campo = _opt(opcoes, str(base.get(chave, "")))
+		if chave == "escoramento" and main.proj.params.escoramento_auto:
+			marca.disabled = true
+			marca.tooltip_text = "O dimensionamento está com escoramento automático."
+		g.add_child(marca)
+		g.add_child(campo)
+		campos[chave] = [marca, campo]
+	caixa.add_child(_lbl("Nos campos em metros, zero usa o valor geral do projeto."))
+	var erro := _lbl("")
+	caixa.add_child(erro)
+	d.confirmed.connect(func ():
+		var valores := {}
+		for chave in campos:
+			var par: Array = campos[chave]
+			if not par[0].button_pressed:
+				continue
+			if par[1] is LineEdit:
+				var texto := str(par[1].text).strip_edges().replace(",", ".")
+				if not texto.is_valid_float() or not is_finite(float(texto)) or float(texto) < 0:
+					erro.text = "Informe valores numéricos não negativos."
+					return
+				valores[chave] = float(texto)
+			elif chave == "aterro":
+				valores[chave] = par[1].selected == 1
+			else:
+				valores[chave] = _opt_txt(par[1])
+		if valores.is_empty():
+			erro.text = "Marque pelo menos uma propriedade."
+			return
+		d.hide()
+		prever_edicao.call_deferred("lote", valores))
+	_show(d)
+
+
+func prever_edicao(acao: String, campos := {}) -> void:
+	var proposta := preload("res://editar_rede.gd").preparar(main.proj, acao, main.plan.marked.keys(), main.plan.sel_nos.keys(), campos)
+	if proposta.has("erro"):
+		mensagem("Editar seleção", proposta.erro)
+		return
+	var d := _dlg("Revisar edição", Vector2i(485, 175), "Aplicar")
+	var texto: String = proposta.mensagem
+	for chave in campos:
+		var valor := str(campos[chave])
+		if chave == "aterro":
+			valor = "Sim" if campos[chave] else "Não"
+		texto += "\n%s: %s" % [{"crit": "Interpolação", "pmax": "Profundidade máxima (m)", "recob": "Recobrimento mínimo (m)", "situacao": "Situação", "superficie": "Pavimento"}.get(chave, str(chave).capitalize()), valor]
+	var l := _lbl(texto)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size.x = 450
+	d.add_child(l)
+	d.confirmed.connect(func (): main.aplicar_edicao_rede(proposta.dados, acao))
+	_show(d)
+
+
+func resumo_executivo() -> void:
+	if not main.resultados_validos or not main.resultados_atuais:
+		mensagem("Resumo executivo", "Dimensione a rede com Ctrl+D para atualizar o resumo.")
+		return
+	var res: Dictionary = main.results
+	var orc: Dictionary = res.get("orc", {})
+	var total := 0.0
+	var soma := 0.0
+	var maxima := 0.0
+	var coletores := {}
+	var dispositivos := {}
+	var grupos := {"Diâmetro": {}, "Material": {}, "Profundidade máxima do trecho": {}}
+	var situacoes := {}
+	var mapa := preload("res://mapa_tematico.gd").montar("status", main.proj.trechos, res, true)
+	for r in res.rows.values():
+		total += float(r.L)
+		soma += float(r.L) * (float(r.pc_m) + float(r.pc_j)) / 2.0
+		var prof := maxf(r.pc_m, r.pc_j)
+		maxima = maxf(maxima, prof)
+		coletores[r.coletor] = true
+		var faixa := "1 · Até 2 m" if prof <= 2 else ("2 · > 2 a 4 m" if prof <= 4 else ("3 · > 4 a 6 m" if prof <= 6 else "4 · > 6 m"))
+		var valores := [float(r.d), str(r.material), faixa]
+		for i in grupos.size():
+			var grupo: Dictionary = grupos[grupos.keys()[i]]
+			grupo[valores[i]] = float(grupo.get(valores[i], 0)) + float(r.L)
+		var situacao: String = mapa.dicas.get(int(r.id), "Sem dados")
+		situacoes[situacao] = int(situacoes.get(situacao, 0)) + 1
+	for n in res.nodes.values():
+		dispositivos[n.tipo] = int(dispositivos.get(n.tipo, 0)) + 1
+	var d := _dlg("Resumo executivo", Vector2i(700, 550), "Fechar", false)
+	var scroll := ScrollContainer.new()
+	d.add_child(scroll)
+	var v := _vbox(10)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(v)
+	var nome := str(main.proj.info.get("projeto", "")).strip_edges()
+	var cab := _lbl((nome if nome != "" else "Rede") + ("  •  Aprovada" if res.aprovado else "  •  Preliminar — restrições impeditivas"))
+	cab.add_theme_font_size_override("font_size", 17)
+	cab.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(cab)
+	v.add_child(_lbl("%s m   •   %d %s   •   %d %s   •   %d nós" % [main.fmt(total, 2), coletores.size(), "coletor" if coletores.size() == 1 else "coletores", res.rows.size(), "trecho" if res.rows.size() == 1 else "trechos", res.nodes.size()]))
+	if total > 0:
+		v.add_child(_lbl("Profundidade média ponderada pela extensão %s m   •   Máxima %s m" % [main.fmt(soma / total, 2), main.fmt(maxima, 2)]))
+	if orc.has("total") and total > 0:
+		v.add_child(_lbl("Orçamento%s   R$ %s   •   R$ %s/m" % ["" if res.aprovado else " preliminar", main.fmt(orc.total, 2), main.fmt(orc.total / total, 2)]))
+		if orc.has("escavacao"):
+			v.add_child(_lbl("Escavação %s m³   •   Reaterro %s m³" % [main.fmt(orc.escavacao, 2), main.fmt(orc.reaterro, 2)]))
+		for linha in orc.get("linhas", []):
+			if linha.get("tipo") == "item" and linha.has("total") and float(linha.get("q", 0)) > 0 and float(linha.total) == 0:
+				v.add_child(_lbl("Há itens sem custo. Confira os preços no orçamento detalhado."))
+				break
+	for grupo in [dispositivos, situacoes]:
+		var partes := []
+		for chave in grupo:
+			partes.append("%s: %d" % [chave, grupo[chave]])
+		var linha := _lbl("   •   ".join(partes))
+		linha.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(linha)
+	for titulo in grupos:
+		v.add_child(HSeparator.new())
+		v.add_child(_lbl(titulo + "  •  Participação na extensão"))
+		var g := _grid(3)
+		v.add_child(g)
+		var chaves: Array = grupos[titulo].keys()
+		chaves.sort()
+		for chave in chaves:
+			var ext := float(grupos[titulo][chave])
+			g.add_child(_lbl(("DN %s mm" % str(float(chave)).trim_suffix(".0").replace(".", ",")) if titulo == "Diâmetro" else str(chave)))
+			var barra := ProgressBar.new()
+			barra.add_theme_color_override("font_color", Color("172d44"))
+			var fundo_barra := StyleBoxFlat.new()
+			fundo_barra.bg_color = Color("eef2f6")
+			barra.add_theme_stylebox_override("background", fundo_barra)
+			var preenchimento := StyleBoxFlat.new()
+			preenchimento.bg_color = Color("85c7ed")
+			barra.add_theme_stylebox_override("fill", preenchimento)
+			barra.custom_minimum_size = Vector2(200, 18)
+			barra.value = 100.0 * ext / total if total > 0 else 0.0
+			g.add_child(barra)
+			g.add_child(_lbl(main.fmt(ext, 2) + " m"))
+	_show(d)
+func comparar_padroes() -> void:
+	const Comparador = preload("res://comparador.gd")
+	var d := _dlg("Comparar padrões gráficos", Vector2i(760, 510), "Fechar", false)
+	d.unresizable = false
+	var painel := Comparador.new()
+	d.add_child(painel)
+	painel.iniciar(main)
+	d.popup_centered_clamped(Vector2i(1220, 738), 0.94)

@@ -95,7 +95,7 @@ static func exportar_rede(proj: Dictionary) -> String:
 	var nodes := Net.node_map(proj)
 	for n in proj["nodes"]:
 		feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [float(n["e"]), float(n["n"]), float(n["ct"])]},
-			"properties": {"feicao": "no", "id": int(n["id"]), "nome": n["nome"], "tipo": n["tipo"], "ct": float(n["ct"]),
+			"properties": {"feicao": "no", "id": int(n["id"]), "nome": n["nome"], "tipo": n["tipo"], "tipo_base": Net.tipo_base_no(n), "ct": float(n["ct"]),
 				"ct_ok": bool(n.get("ct_ok", true)), "qp_i": float(n.get("qp_i", 0.0)), "qp_f": float(n.get("qp_f", 0.0))}})
 	for t in proj["trechos"]:
 		var a = nodes.get(int(t["ni"]))
@@ -129,6 +129,7 @@ static func importar_rede(path: String, params: Dictionary, db: Dictionary) -> D
 		proj["nodes"].append({"id": int(pr["id"]), "nome": str(pr.get("nome", pr["id"])), "e": float(c[0]), "n": float(c[1]),
 			"ct": float(pr.get("ct", c[2] if c.size() > 2 else 0.0)), "ct_ok": bool(pr.get("ct_ok", true)),
 			"tipo": str(pr.get("tipo", "PV")), "qp_i": float(pr.get("qp_i", 0.0)), "qp_f": float(pr.get("qp_f", 0.0))})
+		if pr.has("tipo_base"): proj.nodes[-1]["tipo_base"] = str(pr.tipo_base)
 	var base := Net.trecho_padrao(db)
 	for f in g["features"]:
 		var pr: Dictionary = f.get("properties", {})

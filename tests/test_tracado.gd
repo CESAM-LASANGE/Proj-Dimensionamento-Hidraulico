@@ -98,6 +98,23 @@ func _ultimo_no() -> Dictionary:
 	return best
 
 
+func _responder_confirmacoes(dd: Node) -> Array:
+	var respondidas: Array = []
+	for _k in 4:
+		var c: ConfirmationDialog = null
+		for ch in dd.find_children("*", "ConfirmationDialog", true, false):
+			if ch.visible and not str(ch.title) in respondidas:
+				c = ch
+		if c == null:
+			break
+		respondidas.append(str(c.title))
+		if str(c.title) == "Projeto ainda não salvo":
+			c.custom_action.emit("calcular_sem_salvar")
+		else:
+			c.confirmed.emit()
+	return respondidas
+
+
 func _alerta_visivel() -> String:
 	for ch in m.get_children():
 		if ch is AcceptDialog and not ch is ConfirmationDialog and ch.visible and ch.dialog_text != "":
@@ -311,9 +328,20 @@ func _t704() -> void:
 			dd = ch
 	if dd != null:
 		dd.custom_action.emit("inicia")
+		# versão 1.1: antes de calcular, o diálogo pode perguntar (projeto não salvo / rede 100%
+		# plástica com material não plástico); responde o caminho que mantém o estado do teste
+		T.dado(id, "perguntas_antes_do_calculo", _responder_confirmacoes(dd))
+	# versão 1.1 do engenheiro: a janela de alertas ao calcular saiu; o próprio diálogo informa as
+	# observações e aponta a Planilha de Observações, onde estão os dois alertas (conferido acima)
 	var al := _alerta_visivel()
-	T.check(id, dd != null and al.contains("TRECHOS ISOLADOS") and al.contains("SEM CAIMENTO") and m.ultimo_alerta == al,
-		"ao calcular (Ctrl+D › Inicia), aparece a janela de alerta com os dois casos")
+	var ajuda := ""
+	if dd != null:
+		for lb in dd.find_children("*", "Label", true, false):
+			if str(lb.text).begins_with("Dimensionamento concluído"):
+				ajuda = str(lb.text)
+	var n_obs: int = m.results.get("obs", []).size()
+	T.check(id, dd != null and ajuda.contains("com %d observação(ões)" % n_obs) and ajuda.contains("Planilha de Observações") and al == "",
+		"ao calcular (Ctrl+D › Inicia), o diálogo informa %d observação(ões) e aponta a Planilha de Observações, sem janela extra (\"%s\")" % [n_obs, ajuda.get_slice("\n", 0).left(90)])
 	_fechar_janelas()
 	m._do_action("exemplo")
 	var iso_ex := 0

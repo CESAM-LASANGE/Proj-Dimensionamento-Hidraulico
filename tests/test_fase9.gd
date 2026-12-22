@@ -195,8 +195,10 @@ func _publicar(releases: Array, chave_assina: CryptoKey = null) -> void:
 		var plats := {}
 		var assets: Array = []
 		for plat in rel[2]:
-			var nome := "DimEsgoto-%s-%s-x86_64.zip" % [v, plat]
-			var interno := "DimEsgoto-%s/%s" % [v, "DimEsgoto.exe" if plat == "windows" else "DimEsgoto.x86_64"]
+			# pacotes com os nomes do build 1.2.0 (OpenEsg); o executável instalado nos testes continua
+			# DimEsgoto.exe: é a passagem real das cópias 0.3.0-alpha.1 para a 1.2.0
+			var nome := "OpenEsg-%s-%s-x86_64.zip" % [v, plat]
+			var interno := "OpenEsg-%s/%s" % [v, "OpenEsg.exe" if plat == "windows" else "OpenEsg.x86_64"]
 			_zip(pasta.path_join(nome), interno, rel[2][plat])
 			var zb := FileAccess.get_file_as_bytes(pasta.path_join(nome))
 			plats[plat] = _item(nome, zb, interno)
@@ -262,7 +264,7 @@ func _t905() -> void:
 	# pacote adulterado no servidor (mesmo tamanho, outro conteúdo)
 	a.versao_atual = "0.2.0-alpha"
 	r = await a.verificar()
-	var zip_srv := www.path_join("v0.3.0-alpha.1/DimEsgoto-0.3.0-alpha.1-windows-x86_64.zip")
+	var zip_srv := www.path_join("v0.3.0-alpha.1/OpenEsg-0.3.0-alpha.1-windows-x86_64.zip")
 	var zb := FileAccess.get_file_as_bytes(zip_srv)
 	zb[zb.size() - 30] = (zb[zb.size() - 30] + 7) % 256
 	_gravar(zip_srv, zb)

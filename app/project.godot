@@ -3,11 +3,13 @@ config_version=5
 
 [application]
 
-config/name="DimEsgoto"
-config/description="Dimensionamento de redes coletoras de esgoto sanitário"
-config/version="0.3.0-alpha.1"
-config/icon="res://icon.png"
+config/name="OpenEsg"
+config/description="OpenEsg - dimensionamento de redes coletoras de esgoto sanitário"
+config/version="1.2.0"
+config/icon="res://logo.png"
 run/main_scene="res://main.tscn"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="OpenEsg"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 run/low_processor_mode=false
 

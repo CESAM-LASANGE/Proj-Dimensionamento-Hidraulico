@@ -1,6 +1,8 @@
 # Atualização automática
 
-A partir da 0.3.0-alpha.1, o DimEsgoto instalado procura versão nova sozinho e se atualiza, sempre perguntando antes. As versões 0.1.0 e 0.2.0 não têm essa função: quem está nelas instala a 0.3.0-alpha.1 à mão **uma vez**, e daí em diante as versões chegam pelo programa.
+A partir da 0.3.0-alpha.1, o programa instalado procura versão nova sozinho e se atualiza, sempre perguntando antes. O DimEsgoto 0.3.0-alpha.1 recebe assim o OpenEsg 1.2.0. As versões 0.1.0 e 0.2.0 e a 1.1 do instalador do engenheiro não têm essa função: quem está nelas instala a 1.2.0 à mão **uma vez**, e daí em diante as versões chegam pelo programa.
+
+Na troca de nome, o manifesto continuou `dimesgoto-atualizacao.json`, com o mesmo formato. É por esse nome que a 0.3.0-alpha.1 procura a atualização: **não renomeie o manifesto**, ou os programas já instalados deixam de achar versões novas.
 
 ## Como funciona na máquina do usuário
 
@@ -9,7 +11,7 @@ A partir da 0.3.0-alpha.1, o DimEsgoto instalado procura versão nova sozinho e 
 3. **Atualizar agora:**
    - o programa confere a assinatura do manifesto com a chave pública que vem dentro dele;
    - baixa o zip da plataforma (Windows ou Linux) e confere o tamanho e o SHA-256;
-   - troca o executável: o atual vira `DimEsgoto.exe.old` e o novo toma o lugar.
+   - troca o executável: o atual vira `<nome>.exe.old` e o novo toma o lugar com o mesmo nome. Quem veio da 0.3.0-alpha.1 continua com `DimEsgoto.exe`, rodando o OpenEsg.
 4. Aparece "Atualização instalada", com **Reiniciar agora** e **Depois**. Reiniciar pergunta antes se houver alterações não salvas. Na abertura seguinte, o `.old` é apagado.
 
 Se algo falhar (sem internet, assinatura errada, arquivo corrompido, pasta sem permissão de gravação), o programa atual continua igual e a janela mostra o motivo e o link dos Releases para baixar à mão.
@@ -17,9 +19,9 @@ Se algo falhar (sem internet, assinatura errada, arquivo corrompido, pasta sem p
 - **Ajuda › Verificar atualizações…** procura na hora.
 - **Ajuda › Verificar atualizações ao abrir** liga ou desliga a busca automática (vem ligada).
 
-Versões de teste (marcadas como *pre-release* no GitHub) também são oferecidas. Enquanto o programa está em alpha, todo mundo é testador.
+Versões de teste (marcadas como *pre-release* no GitHub) também são oferecidas a todos.
 
-**Limitação:** a pasta do programa precisa permitir gravação. Documentos, Área de Trabalho e Downloads servem. Dentro do zip ou em "Arquivos de Programas", a troca falha e o programa mostra o link para baixar à mão.
+**Limitação:** a pasta do programa precisa permitir gravação. Documentos, Área de Trabalho e Downloads servem. Dentro do zip ou em "Arquivos de Programas" (onde o instalador da 1.1 do engenheiro põe o programa), a troca falha e o programa mostra o link para baixar à mão.
 
 ## Como publicar uma versão (para quem mantém)
 
@@ -28,7 +30,7 @@ Versões de teste (marcadas como *pre-release* no GitHub) também são oferecida
    - `app/main.gd` (`VERSAO`);
    - `app/export_presets.cfg` (`file_version` e `product_version`, só números).
 
-   Use SemVer: as versões de teste seguem `0.3.0-alpha.2`, `0.3.0-alpha.3`… Nunca publique `0.3.0-alpha` (sem número) depois de uma `0.3.0-alpha.N`: pelo SemVer ela é **mais antiga** e não seria oferecida.
+   Use SemVer: depois da `1.2.0` vêm `1.2.1`, `1.3.0`…, e versões de teste como `1.3.0-beta.1`, `1.3.0-beta.2`… Uma versão de teste é **mais antiga** que a versão final de mesmo número (`1.3.0-beta.1` < `1.3.0`): nunca publique uma depois da final, porque ela não seria oferecida.
 2. `python3 tests/run_tests.py`: tudo PASS ou SKIP.
 3. `python3 tools/build_release.py`. Ele gera, em `dist/v<versão>/`:
    - os zips;
