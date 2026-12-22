@@ -1,6 +1,8 @@
 # Notas de versão
 
-## Não publicado — 1.2.0: OpenEsg, com a versão 1.1 do engenheiro integrada
+## 1.2.0 — OpenEsg, com a versão 1.1 do engenheiro integrada
+
+Texto do release: [docs/NOTAS-v1.2.0.md](docs/NOTAS-v1.2.0.md).
 
 O programa passa a se chamar **OpenEsg**. Esta versão junta a versão 1.1 feita pelo engenheiro (distribuída como `OpenEsg-1.1-Instalador.zip`) com o que veio na 0.3.0-alpha.1 (atualização automática, correção da lâmina e regras do traçado). Ela recebe o número 1.2.0 para ficar acima das duas. Onde as duas versões resolviam a mesma coisa, ficaram a interface e as regras do engenheiro. As decisões estão em `tests/DECISOES.md` (seção Fase 10).
 

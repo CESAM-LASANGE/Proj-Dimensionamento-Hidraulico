@@ -40,7 +40,7 @@ Versões de teste (marcadas como *pre-release* no GitHub) também são oferecida
 
    Ele também confere o manifesto com a chave embutida e diz "assinatura ok".
 4. `python3 tools/ensaio_atualizacao.py`: o executável Linux exportado se atualiza sozinho a partir de um servidor local (8/8).
-5. Rode `python3 tests/run_tests.py --fase 9` de novo: o T9-07 agora confere o pacote.
+5. Rode `python3 tests/run_tests.py` de novo (todas as fases): o T9-07 agora confere o pacote. Não use `--fase 9` sozinho: o T9-08 é a regressão completa, exige as fases anteriores na mesma rodada e dá FAIL quando roda só a fase 9.
 6. Commit, tag `v<versão>` e push.
 7. No GitHub, crie o Release da tag e anexe **os 5 arquivos**: os 2 zips, `SHA256SUMS.txt`, `dimesgoto-atualizacao.json` e `dimesgoto-atualizacao.json.sig`.
    - Marque *Set as a pre-release* para versão de teste.
